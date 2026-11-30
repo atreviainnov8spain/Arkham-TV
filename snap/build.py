@@ -13,7 +13,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ARCHITECTURES = {"arm64": (183, "aarch64-linux-gnu"), "amd64": (62, "x86_64-linux-gnu")}
-SUMMARY = "Watch and record live TV on Linux with a tuner or USB HDMI capture"
+SUMMARY = "Live TV from your aerial, with a programme guide, recordings and local AI"
 LICENSE = "GPL-2.0-or-later"
 DESCRIPTION_LIMIT = 4096
 

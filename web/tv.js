@@ -13,6 +13,10 @@ const monitorControls = byId("monitor-controls");
 const monitorPlay = byId("monitor-play");
 const monitorSound = byId("monitor-sound");
 const liveStartup = createPlaybackStartup(video, () => {
+  if (window.arkhamLinux && liveSource?.stream.videoMode === "copy") {
+    playbackError(arkhamLanguage.t("El navegador no pudo reproducir esta emisión."));
+    return;
+  }
   if (window.arkhamLinux && player && liveSource && !liveSource.reloaded && !playerError) {
     attachStream(liveSource.stream, true);
   } else {
@@ -42,6 +46,7 @@ let returnToLiveTimer;
 let returnToLiveFrame;
 let tuningTo = null;
 let playerError = null;
+let linuxPlaybackIntent = null;
 let channelListKey = null;
 let tuningListKey = null;
 let tuningToDelete = null;
@@ -120,6 +125,9 @@ function syncMonitorPlay() {
 }
 
 function unloadVideo() {
+  if (window.arkhamLinux && liveSource) {
+    linuxPlaybackIntent = { channel: liveSource.stream.channel, userPaused: liveSource.userPaused };
+  }
   cancelReturnedLiveCheck();
   liveStartup.cancel();
   liveSource = null;
@@ -138,6 +146,7 @@ function unloadVideo() {
 
 function requestLivePlayback() {
   if (liveSource && !playerError) {
+    linuxPlaybackIntent = null;
     liveSource.userPaused = false;
     liveStartup.start();
   }
@@ -203,7 +212,8 @@ function attachStream(stream, reloaded = false, userPaused = false) {
   if (window.arkhamNative && nativeHLS) {
     video.src = stream.url;
   } else if (window.Hls && Hls.isSupported()) {
-    player = new Hls({ enableWorker: false, liveSyncDurationCount: 3, backBufferLength: 12 });
+    player = new Hls({ enableWorker: false, liveSyncDurationCount: 3, backBufferLength: 12,
+      timelineOffset: stream?.hlsTimelineOffset });
     player.on(Hls.Events.ERROR, (_, event) => {
       if (event.fatal && liveSource === source) {
         console.warn("HLS", event.type, event.details, event.error?.message);
@@ -231,7 +241,13 @@ function syncLivePlayback(stream, restorePicture = false) {
     if (liveSource) unloadVideo();
     return;
   }
-  if (stream.id !== streamId) attachStream(stream);
+  if (stream.id !== streamId) {
+    const intent = window.arkhamLinux && liveSource?.stream.channel === stream.channel
+      ? liveSource : linuxPlaybackIntent?.channel === stream.channel ? linuxPlaybackIntent : null;
+    const paused = window.arkhamLinux && intent?.userPaused;
+    attachStream(stream, false, Boolean(paused));
+    linuxPlaybackIntent = null;
+  }
   else if (restorePicture && window.arkhamNative && !player && liveSource && !liveSource.userPaused) {
     checkReturnedLivePicture(liveSource);
   }
@@ -267,6 +283,24 @@ function checkReturnedLivePicture(source) {
 
 function playbackError(message) {
   liveStartup.cancel();
+  const source = liveSource;
+  if (window.arkhamLinux && source?.stream.videoMode === "copy") {
+    if (!source.compatibilityPending) {
+      source.compatibilityPending = true;
+      linuxPlaybackIntent = { channel: source.stream.channel, userPaused: source.userPaused };
+      void api("playback-fallback", { id: source.stream.id }).then(result => {
+        if (liveSource !== source) return;
+        if (result.replaced) void refresh();
+        else finalPlaybackError(source, message);
+      }).catch(() => finalPlaybackError(source, message));
+    }
+    return;
+  }
+  finalPlaybackError(source, message);
+}
+
+function finalPlaybackError(source, message) {
+  if (liveSource !== source) return;
   playerError = message;
   playButton.hidden = true;
   if (latest) renderPlayer(latest);
@@ -325,7 +359,7 @@ function channelCard(channel) {
   name.className = "channel-name";
   name.textContent = channel.name;
   const band = document.createElement("small");
-  band.textContent = "UHF " + channel.uhf;
+  band.textContent = channel.system === "DVB-C" ? "DVB-C" : "UHF " + channel.uhf;
   details.append(name, band);
   brand.append(sign);
   button.append(quality, brand, details);
@@ -423,7 +457,7 @@ function renderPlayer(state) {
   text("mini-channel", sourceName);
   text("mini-program", stream?.hdmi ? hdmiDetail : state.program?.title || arkhamLanguage.t("Sin información del programa"));
   text("channel-frequency", stream?.hdmi ? hdmiDetail : selected
-    ? "UHF " + selected.uhf + " · " + (selected.frequency / 1e6).toLocaleString(arkhamLanguage.locale) + " MHz"
+    ? (selected.system === "DVB-C" ? "DVB-C" : "UHF " + selected.uhf) + " · " + (selected.frequency / 1e6).toLocaleString(arkhamLanguage.locale) + " MHz"
     : arkhamLanguage.t("Señal de antena · TDT"));
   const ready = Boolean(stream?.ready && stream.id === streamId && !playerError);
   const scanning = scan.state === "running";
@@ -607,6 +641,9 @@ function render(state) {
   antenna.title = stream?.hdmi?.name || (tunerWaiting ? arkhamLanguage.message(hardware.message) : tips[reception]);
   text("connection-text", stream?.hdmi ? arkhamLanguage.t("Entrada HDMI") : tunerWaiting ? arkhamLanguage.t("Sintonizador en espera") : labels[reception]);
   renderTunerStatus(hardware, connected, hasHDMI(state));
+  byId("solo-cable").hidden = !hardware.soloHD || !hardware.systems?.includes("DVB-C");
+  byId("cable-enabled").disabled = !hardware.soloHD || scanning || pending || state.recordingUhf != null;
+  updateScanSource();
   byId("scan").disabled = pending || scanning || !hardware.ready || state.recordingUhf != null;
   byId("scan-fresh").disabled = byId("scan").disabled;
   renderTuningProfiles(state, pending || scanning);
@@ -617,7 +654,8 @@ function render(state) {
   const progress = byId("progress");
   progress.hidden = !scanning;
   progress.value = scan.progress || 0;
-  const feedback = scanning ? arkhamLanguage.f("Comprobando UHF {current} de {last}",
+  const feedback = scanning && scan.cableFrequency ? "DVB-C · " + (scan.cableFrequency / 1e6) + " MHz"
+    : scanning ? arkhamLanguage.f("Comprobando UHF {current} de {last}",
     "Checking UHF {current} of {last}", scan) : arkhamLanguage.message(scan.message);
   byId("scan-message").hidden = !feedback;
   text("scan-message", feedback || "");
@@ -760,16 +798,30 @@ byId("scan-fresh").addEventListener("change", () => {
   if (latest) renderScanLabel(latest);
 });
 
+function updateScanSource() {
+  const cable = !byId("solo-cable").hidden && byId("cable-enabled").checked;
+  byId("cable-frequency").disabled = byId("cable-rate").disabled = !cable || byId("cable-enabled").disabled;
+  byId("terrestrial-range").hidden = cable;
+  byId("first").disabled = byId("last").disabled = cable;
+}
+byId("cable-enabled").addEventListener("change", updateScanSource);
+
 byId("scan-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  const first = byId("first").valueAsNumber;
-  const last = byId("last").valueAsNumber;
+  const first = byId("first").disabled ? 21 : byId("first").valueAsNumber;
+  const last = byId("last").disabled ? 48 : byId("last").valueAsNumber;
   if (first > last) {
     showError(arkhamLanguage.t("El canal UHF inicial debe ser menor o igual al final."));
     return;
   }
   text("tuning-feedback", "");
-  action("scan", { first, last, fresh: byId("scan-fresh").checked });
+  const options = { first, last, fresh: byId("scan-fresh").checked };
+  if (!byId("solo-cable").hidden && byId("cable-enabled").checked) {
+    options.system = "DVB-C";
+    options.frequency = Math.round(byId("cable-frequency").valueAsNumber * 1e6);
+    options.symbolRate = byId("cable-rate").valueAsNumber * 1000;
+  }
+  action("scan", options);
 });
 
 async function changeTuningProfile(actionName, data, success) {
@@ -1366,6 +1418,7 @@ function tuneChannel(id) {
   if (!pending && (latest?.stream?.channel !== id || !latest?.stream?.ready || playerError)) {
     tuningTo = id;
     if (liveSource) unloadVideo();
+    linuxPlaybackIntent = null;
     action("tune", { id }).finally(() => {
       tuningTo = null;
       syncLivePlayback(latest?.stream);

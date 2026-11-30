@@ -302,19 +302,20 @@ def frequency_for(channel):
     return 474_000_000 + (channel - 21) * 8_000_000
 
 
-def programs_from_transport(transport, channel):
+def programs_from_transport(transport, channel, *, frequency=None, include_video_format=False):
     from .channels import clean_channel_name
     from .audio_tracks import multiplex_metadata
 
     probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-f", "mpegts", "-analyzeduration", "3500000",
-         "-probesize", "12000000", "-show_programs", "-of", "json", "-i", "pipe:0"],
+        ["ffprobe", "-v", "error", "-f", "mpegts",
+         "-analyzeduration", "8000000" if include_video_format else "3500000",
+         "-probesize", "24000000" if include_video_format else "12000000", "-show_programs", "-of", "json", "-i", "pipe:0"],
         input=transport, capture_output=True, timeout=10,
     )
     if probe.returncode:
         return []
     services = []
-    frequency = frequency_for(channel)
+    frequency = frequency_for(channel) if frequency is None else frequency
     guide, tracks = multiplex_metadata(transport, frequency)
     for program in json.loads(probe.stdout).get("programs", []):
         service = program["program_id"]
@@ -325,6 +326,9 @@ def programs_from_transport(transport, channel):
         identifier = f"{frequency}-{service}"
         entry = {"id": identifier, "name": name, "frequency": frequency,
                  "uhf": channel, "sid": service, "programs": guide.get(identifier, [])}
+        if include_video_format and video.get("codec_name"):
+            entry["videoCodec"] = video["codec_name"]
+            entry["videoProfile"] = video.get("profile", "")
         if video.get("width", 0) > 0 and video.get("height", 0) > 0:
             entry.update(width=video["width"], height=video["height"])
         if identifier in tracks:
@@ -337,7 +341,8 @@ def sample(usb, channel, seconds):
     print(f"UHF {channel}", file=sys.stderr, flush=True)
     usb.tune(frequency_for(channel))
     data = bytearray()
-    locked = usb.lock_signal()
+    # Some multiplexes on the A835 take over 4 seconds to acquire lock.
+    locked = usb.lock_signal(8)
     print("RF LOCKED" if locked else "RF LOST", file=sys.stderr, flush=True)
     if locked:
         deadline = time.monotonic() + seconds
@@ -349,7 +354,7 @@ def sample(usb, channel, seconds):
 def scan(usb, first, last):
     services = {}
     for channel in range(first, last + 1):
-        data = sample(usb, channel, 3)
+        data = sample(usb, channel, 6)
         if data:
             for service in programs_from_transport(data, channel):
                 services[service["id"]] = service

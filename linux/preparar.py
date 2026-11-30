@@ -1,4 +1,4 @@
-"""Install the firmware required by the Linux AF9035 driver on request."""
+"""Prepare supported Linux DVB receivers on the host, on request."""
 
 import hashlib
 from pathlib import Path
@@ -8,7 +8,8 @@ import sys
 import tempfile
 from urllib.request import urlopen
 
-from native.dvb_linux import FIRMWARE_BY_MODEL, USB_MODELS, avermedia_usb, firmware_present
+from native import solohd
+from native.dvb_linux import FIRMWARE_BY_MODEL, USB_MODELS, known_usb, firmware_present
 
 FIRMWARE_URL = "https://raw.githubusercontent.com/LibreELEC/dvb-firmware/master/firmware/"
 
@@ -17,7 +18,11 @@ def main():
     sudo = shutil.which("sudo")
     if not sudo:
         raise OSError("Se necesita sudo para preparar el controlador de Ubuntu.")
-    model = USB_MODELS.get(avermedia_usb())
+    identifier = known_usb()
+    if identifier == solohd.DEVICE:
+        print("El soloHD utiliza el controlador DVB y el firmware Si2168 de Ubuntu.")
+        return
+    model = USB_MODELS.get(identifier)
     models = (model,) if model else FIRMWARE_BY_MODEL
     missing = {name: sha256 for model in models for name, sha256 in FIRMWARE_BY_MODEL[model].items()
                if not firmware_present(name)}
@@ -35,10 +40,11 @@ def main():
                 sources.append(str(source))
             subprocess.run([sudo, "/usr/bin/install", "-m", "0644", "-t", "/lib/firmware", *sources], check=True)
     modprobe = shutil.which("modprobe") or "/sbin/modprobe"
+    module = "dvb_usb_af9035"
     try:
-        subprocess.run([sudo, modprobe, "dvb_usb_af9035"], check=True)
+        subprocess.run([sudo, modprobe, module], check=True)
     except subprocess.CalledProcessError as error:
-        raise OSError("No se pudo cargar dvb_usb_af9035. Comprueba los módulos del kernel de Ubuntu.") from error
+        raise OSError(f"No se pudo cargar {module}. Comprueba los módulos del kernel de Ubuntu.") from error
     print("Firmware preparado. Vuelve a conectar el sintonizador a Ubuntu y abre Arkham TV.")
 
 

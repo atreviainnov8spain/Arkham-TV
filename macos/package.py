@@ -151,7 +151,7 @@ def verify_bundle(contents):
     command("/usr/bin/codesign", "--verify", "--deep", "--strict", contents.parent)
 
 
-def stage_ai_release(contents, helpers):
+def stage_release(contents):
     resources = contents / "Resources"
     source = resources / "arkham"
     release = json.loads((ROOT / "macos/release.json").read_text(encoding="utf-8"))
@@ -172,6 +172,16 @@ def stage_ai_release(contents, helpers):
     translations.write_text(json.dumps({**languages, version: english}, ensure_ascii=False), encoding="utf-8")
     (assets / "version.txt").write_text(version + "\n", encoding="ascii")
     release_version(source)
+    plist = contents / "Info.plist"
+    info = plistlib.loads(plist.read_bytes())
+    info["CFBundleShortVersionString"] = version
+    info["CFBundleVersion"] = "73"
+    plist.write_bytes(plistlib.dumps(info))
+
+
+def stage_ai_release(contents, helpers):
+    stage_release(contents)
+    resources = contents / "Resources"
     for tool in AI_TOOLS:
         path = contents / "Helpers" / tool
         shutil.copy2(helpers / tool, path)
@@ -204,11 +214,6 @@ def stage_ai_release(contents, helpers):
             "Whisper (MIT) · https://huggingface.co/ggerganov/whisper.cpp\n"
             "Qwen3 (Apache-2.0) · https://huggingface.co/Qwen\n"
             "Bonsai 2 (Apache-2.0) · https://huggingface.co/prism-ml\n")
-    plist = contents / "Info.plist"
-    info = plistlib.loads(plist.read_bytes())
-    info["CFBundleShortVersionString"] = version
-    info["CFBundleVersion"] = "70"
-    plist.write_bytes(plistlib.dumps(info))
 
 
 def main():
@@ -217,7 +222,7 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     parser.add_argument("--ai-helpers", type=Path, help="Output from macos/build-local-ai.sh")
     args = parser.parse_args()
-    version = release_version(ROOT)
+    version = json.loads((ROOT / "macos/release.json").read_text())["version"]
     dependencies = args.dependencies.resolve()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)

@@ -73,7 +73,7 @@ function createBroadcastChannelPicker(element, selectChannel) {
         group.className = "broadcast-channel-group";
         const heading = document.createElement("p");
         heading.id = `${panel.id}-${frequency}`;
-        heading.textContent = `UHF ${uhf} · ${format.format(frequency / 1e6)} MHz`;
+        heading.textContent = `${uhf ? "UHF " + uhf : "DVB-C"} · ${format.format(frequency / 1e6)} MHz`;
         group.setAttribute("role", "group");
         group.setAttribute("aria-labelledby", heading.id);
         group.append(heading);

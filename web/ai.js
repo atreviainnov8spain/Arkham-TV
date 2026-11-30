@@ -131,6 +131,7 @@ window.createLocalAI = ({ video, navigate }) => {
     ["Ya hay una grabación en transcripción. Puedes verla en Transcripciones IA.", "A recording is already being transcribed. You can view it in AI transcripts."],
     ["Descarga los modelos de voces en Configuración.", "Download the speaker models in Settings."],
     ["Elige una voz y un nombre de hasta 60 caracteres.", "Choose a voice and a name of up to 60 characters."],
+    ["En Configuración, pulsa Usar modelo en uno de voz instalado o descarga el seleccionado.", "In Settings, select Use model for an installed speech model or download the selected one."],
   ]);
   let route, mini = false, source = "live", selected = "", liveId = "", active = null;
   let clearedLiveId = "";

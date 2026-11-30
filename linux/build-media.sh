@@ -10,9 +10,9 @@ output=$(cd "$4" && pwd)
 arch=$5
 case "$arch" in x86_64|aarch64) ;; *) exit 2 ;; esac
 build="$output/$arch"
-asm_flag=
 if [ "$arch" = x86_64 ] && ! command -v nasm >/dev/null 2>&1; then
-  asm_flag=--disable-asm
+  echo "NASM is required to build the x86_64 release with runtime CPU optimizations." >&2
+  exit 1
 fi
 mkdir -p "$build/x264" "$build/ffmpeg" "$build/bin"
 export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$output/zig-cache}"
@@ -27,7 +27,7 @@ done
 cd "$build/x264"
 CC="$build/cc" AR="$build/ar" RANLIB="$build/ranlib" "$x264_source/configure" \
   --host="$arch-linux-musl" --prefix="$build/prefix" --enable-static \
-  ${asm_flag:+"$asm_flag"} --disable-cli --disable-opencl --disable-avs --disable-swscale \
+  --disable-cli --disable-opencl --disable-avs --disable-swscale \
   --bit-depth=8 --chroma-format=420
 make -j "${ARKHAM_BUILD_JOBS:-5}"
 make install
@@ -38,7 +38,7 @@ PKG_CONFIG_PATH="$build/prefix/lib/pkgconfig" "$ffmpeg_source/configure" \
   --cc="$build/cc" --ar="$build/ar" --ranlib="$build/ranlib" \
   --extra-ldflags='-static -s' --pkg-config-flags=--static \
   --disable-autodetect --disable-doc --disable-debug --disable-stripping \
-  ${asm_flag:+"$asm_flag"} --disable-network --disable-ffplay --disable-avdevice \
+  --disable-network --disable-ffplay --disable-avdevice \
   --disable-everything --enable-gpl --enable-libx264 \
   --enable-encoder=libx264,aac,mjpeg \
   --enable-decoder=h264,hevc,mpeg2video,mp2,mp3,aac,aac_latm,ac3,eac3,rawvideo,pcm_s16le \

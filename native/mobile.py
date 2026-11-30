@@ -2,17 +2,21 @@
 
 import ipaddress
 import json
+from pathlib import Path
 import re
 import secrets
+import shutil
 import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
+from .linux_playback import MSE_TIMELINE_OFFSET, mobile_video_command
 
 
 LOCAL_NETWORKS = tuple(map(ipaddress.IPv4Network, (
@@ -81,13 +85,17 @@ class MobileSession:
         self.tuner_error = tuner_error
         self.lock = threading.Lock()
         self.server = None
+        self.output = None
+        self.output_failures = {}
+        self.output_error = None
 
     def status(self):
         with self.lock:
-            return {"url": self.server.url, "address": self.server.address} if self.server else {"url": None}
+            return {"url": self.server.url, "address": self.server.address, "error": self.output_error} if self.server else {"url": None}
 
     def start(self, address, language):
         networks = local_networks()
+        old = None
         with self.lock:
             if address is None:
                 current = self.server.address if self.server else None
@@ -101,29 +109,113 @@ class MobileSession:
                 server.authority = f"{address}:{server.server_port}"
                 server.prefix = f"/m/{secrets.token_urlsafe(24)}/"
                 server.url = f"http://{server.authority}{server.prefix}"
-                self._stop()
+                old = self.server
                 self.server = server
                 threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1},
                                  daemon=True).start()
             self.server.language = language
-            return {"url": self.server.url, "address": address, "addresses": list(networks)}
-
-    def _stop(self):
-        if self.server:
-            server, self.server = self.server, None
-            server.shutdown()
-            server.server_close()
+            self.output_failures.clear()
+            self.output_error = None
+            result = {"url": self.server.url, "address": address, "addresses": list(networks)}
+        if old:
+            old.shutdown()
+            old.server_close()
+        return result
 
     def stop(self):
         with self.lock:
-            self._stop()
+            server, self.server = self.server, None
+            output, self.output = self.output, None
+            self.output_failures.clear()
+            self.output_error = None
+        self._close_output(output)
+        # A handler may be waiting on the tuner lock. Never join it while
+        # holding the session lock acquired by TV.status/start_stream.
+        if server:
+            server.shutdown()
+            server.server_close()
+
+    @staticmethod
+    def _close_output(output):
+        if not output:
+            return
+        process = output["process"]
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        shutil.rmtree(output["folder"], ignore_errors=True)
+
+    def stream_stopped(self, stream_id):
+        with self.lock:
+            output = self.output
+            if output and output["source"] == stream_id:
+                self.output = None
+            else:
+                output = None
+            self.output_failures.pop(stream_id, None)
+            self.output_error = None
+        self._close_output(output)
+
+    def maintain(self, stream):
+        # Called with the tuner lock: take only the short session lock here.
+        with self.lock:
+            needed = bool(self.server and stream and stream.get("video_mode") == "copy")
+            output = self.output
+            failed = bool(output and needed and output["source"] == stream["id"] and output["process"].poll() is not None)
+            if failed:
+                self.output_failures[stream["id"]] = self.output_failures.get(stream["id"], 0) + 1
+            if output and (not needed or output["source"] != stream["id"] or failed):
+                self.output = None
+            else:
+                output = None
+        self._close_output(output)
+        if not needed or not stream["playlist"].is_file():
+            return
+        with self.lock:
+            if not self.server or self.output:
+                return
+            if self.output_failures.get(stream["id"], 0) >= 2:
+                self.output_error = "No se pudo preparar el vídeo para el móvil. Vuelve a conectar."
+                return
+            folder = None
+            try:
+                folder = Path(tempfile.mkdtemp(prefix="mobile-", dir=self.tv.data))
+                playlist = folder / "live.m3u8"
+                with (folder / "ffmpeg.log").open("wb") as log:
+                    process = subprocess.Popen(mobile_video_command(stream["playlist"], playlist,
+                        hdmi=bool(stream.get("hdmi"))), stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL, stderr=log)
+            except OSError:
+                if folder:
+                    shutil.rmtree(folder, ignore_errors=True)
+                self.output_failures[stream["id"]] = 2
+                self.output_error = "No se pudo preparar el vídeo para el móvil. Vuelve a conectar."
+                return
+            self.output = {"source": stream["id"], "folder": folder,
+                           "playlist": playlist, "process": process}
+
+    def media_file(self, stream, name):
+        if not stream:
+            return None
+        if stream.get("video_mode") != "copy":
+            return stream["folder"] / name
+        with self.lock:
+            output = self.output
+            if output and output["source"] == stream["id"]:
+                return output["folder"] / name
+        return None
 
     def channels(self):
         with self.tv.lock:
             channels = tuple(self.tv.channels.values())
             stream = self.tv.stream
             current = stream["channel"] if stream else None
-            url = f'tv/{stream["id"]}/live.m3u8' if stream and stream["playlist"].is_file() else None
+            file = self.media_file(stream, "live.m3u8")
+            url = f'tv/{stream["id"]}/live.m3u8' if file and file.is_file() else None
             hdmi = stream.get("hdmi") if stream else None
             can_tune = not hdmi and not self.tv.job and not self.tv.recording
             if hdmi:
@@ -132,6 +224,7 @@ class MobileSession:
         programmes = self.tv.guide.schedule((channel["id"] for channel in channels), now, now + 1)
         return {
             "channel": current, "url": url, "canTune": can_tune, "hdmi": bool(hdmi),
+            **({"hlsTimelineOffset": MSE_TIMELINE_OFFSET} if stream and "video_mode" in stream else {}),
             "channels": [
                 {"id": channel["id"], "name": channel["name"],
                  "program": max(programmes[channel["id"]], key=lambda event: event["start"],
@@ -201,7 +294,7 @@ class MobileSession:
                     with session.tv.lock:
                         stream = session.tv.stream
                         if stream and stream["id"] == match[1]:
-                            file = stream["folder"] / match[2]
+                            file = session.media_file(stream, match[2])
                 if file:
                     try:
                         body = file.read_bytes()

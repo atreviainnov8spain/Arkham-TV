@@ -142,7 +142,8 @@
       video.src = url;
       playVideo();
     } else if (window.Hls && Hls.isSupported()) {
-      hls = new Hls({ enableWorker: false, liveSyncDurationCount: 3, backBufferLength: 12 });
+      hls = new Hls({ enableWorker: false, liveSyncDurationCount: 3, backBufferLength: 12,
+      timelineOffset: snapshot?.hlsTimelineOffset });
       hls.on(Hls.Events.ERROR, (_, error) => {
         if (source === current && error.fatal) playbackFailed();
       });

@@ -3,10 +3,13 @@
 from datetime import datetime
 from hashlib import sha256
 import json
+import gettext
 import os
 from pathlib import Path
+import platform
 import re
 import secrets
+import shlex
 import stat
 import time
 import unicodedata
@@ -14,6 +17,8 @@ import unicodedata
 from .channels import clean_channel_name
 
 
+# Zero is the opt-in automatic recording quality on Linux. Older jobs keep their numeric resolution.
+AUTO_QUALITY = 0
 RECORDING_QUALITIES = {
     480: (854, 480, "3500k"),
     720: (1280, 720, "6500k"),
@@ -26,18 +31,62 @@ class RecordingError(Exception):
     pass
 
 
+def default_recording_folder():
+    if platform.system() != "Linux":
+        return Path.home() / "Movies" / "Arkham TV"
+    home = Path(os.environ.get("SNAP_REAL_HOME") or Path.home())
+
+    def directory(value):
+        value = value.replace("${HOME}", str(home)).replace("$HOME", str(home))
+        if value.startswith("~/"):
+            value = str(home / value[2:])
+        path = Path(value)
+        return path if path.is_absolute() and "\x00" not in value and "$" not in value else None
+
+    if value := os.environ.get("XDG_VIDEOS_DIR"):
+        if path := directory(value):
+            return path / "Arkham TV"
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "user-dirs.dirs"
+    try:
+        for line in config.read_text(encoding="utf-8").splitlines():
+            if re.match(r"^\s*XDG_VIDEOS_DIR\s*=", line):
+                values = shlex.split(line.split("=", 1)[1], comments=True)
+                if len(values) == 1 and (path := directory(values[0])):
+                    return path / "Arkham TV"
+    except (OSError, ValueError):
+        pass
+    # Confined packages may not be allowed to read the host's hidden config.
+    for name in dict.fromkeys([gettext.dgettext("xdg-user-dirs", "Videos"), "Videos", "Vídeos"]):
+        if (home / name).is_dir():
+            return home / name / "Arkham TV"
+    return home / "Videos" / "Arkham TV"
+
+
 class Recordings:
     def __init__(self, data, default_folder):
         self.path = data / "grabaciones.json"
         self.thumbnails = data / "miniaturas"
         self.default_folder = default_folder
         self.folder = default_folder
+        self.folder_is_default = True
         self.jobs = []
         try:
             stored = json.loads(self.path.read_text(encoding="utf-8"))
             folder, jobs = Path(stored["folder"]), stored["jobs"]
             if folder.is_absolute() and isinstance(jobs, list):
-                self.folder = folder
+                source = stored.get("folderSource")
+                home = Path(os.environ.get("SNAP_REAL_HOME") or Path.home())
+                legacy = folder in {home / "Videos" / "Arkham TV", Path.home() / "Videos" / "Arkham TV"}
+                try:
+                    relative = folder.relative_to(home / "snap" / "arkham-tv")
+                    legacy = legacy or (len(relative.parts) == 3 and
+                        (relative.parts[0].isdigit() or relative.parts[0] in {"current", "common"}) and
+                        relative.parts[1:] == ("Videos", "Arkham TV"))
+                except ValueError:
+                    pass
+                self.folder_is_default = source == "default" or (source is None and platform.system() == "Linux" and legacy)
+                # Change only the future default; saved jobs keep their own paths.
+                self.folder = default_folder if self.folder_is_default else folder
                 self.jobs = [job for job in jobs if isinstance(job, dict) and "state" in job]
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -48,16 +97,19 @@ class Recordings:
             if job["state"] in {"recording", "finishing"}:
                 job.update(state="error", message="La aplicación se cerró durante la grabación.")
 
-    def save(self, *, folder=None, jobs=None):
+    def save(self, *, folder=None, jobs=None, folder_is_default=None):
         folder = self.folder if folder is None else folder
         jobs = self.jobs if jobs is None else jobs
+        folder_is_default = self.folder_is_default if folder_is_default is None else folder_is_default
         pending = self.path.with_suffix(".tmp")
         try:
-            pending.write_text(json.dumps({"folder": str(folder), "jobs": jobs}, ensure_ascii=False), encoding="utf-8")
+            pending.write_text(json.dumps({"folder": str(folder), "jobs": jobs,
+                "folderSource": "default" if folder_is_default else "user"}, ensure_ascii=False), encoding="utf-8")
             pending.replace(self.path)
         finally:
             pending.unlink(missing_ok=True)
         self.folder, self.jobs = folder, jobs
+        self.folder_is_default = folder_is_default
 
     def set_folder(self, value):
         try:
@@ -67,7 +119,7 @@ class Recordings:
         if not path.is_absolute():
             raise RecordingError("Escribe la ruta completa de una carpeta local.")
         path.mkdir(parents=True, exist_ok=True)
-        self.save(folder=path.resolve())
+        self.save(folder=path.resolve(), folder_is_default=False)
 
     def schedule(self, channel, title, start, end, programme_start, *, manual=False, audio=None, quality=1080):
         now = int(time.time())

@@ -1,0 +1,19 @@
+{
+  "version": "1.12.2",
+  "title": "Hauppauge WinTV-soloHD en macOS",
+  "changes": [
+    [
+      "compatibilidad",
+      "Sintonización USB nativa para el Hauppauge WinTV-soloHD 2040:8268, con búsqueda de TDT en DVB-T y DVB-T2 y búsqueda DVB-C por frecuencia y tasa de símbolos."
+    ],
+    [
+      "reproduccion",
+      "El mando del soloHD permite subir y bajar de canal durante el directo. Se conserva la pista de grabación y se bloquea el cambio por mando mientras se graba."
+    ]
+  ],
+  "english": [
+    "Hauppauge WinTV-soloHD on macOS",
+    "Native USB support for Hauppauge WinTV-soloHD 2040:8268. Scan DVB-T/T2 or tune a DVB-C multiplex by frequency and symbol rate.",
+    "Use the soloHD remote to change channels during live TV. Remote channel switching is disabled during recording."
+  ]
+}

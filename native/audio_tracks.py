@@ -7,6 +7,7 @@ from .guide import EIT, Sections, valid_crc
 AUDIO_TYPES = {0x03, 0x04, 0x0F, 0x11, 0x81, 0x87}
 AUDIO_DESCRIPTORS = {0x6A, 0x7A, 0x7B, 0x7C}
 AUDIO_ROLES = {1: "effects", 2: "clean", 3: "description"}
+VIDEO_TYPES = {0x01: "mpeg1video", 0x02: "mpeg2video", 0x10: "mpeg4", 0x1B: "h264", 0x24: "hevc"}
 
 
 def describe_audio(data):
@@ -59,7 +60,7 @@ class Table(Sections):
                     self.catalog.tables[pid] = Table(self.catalog, pid)
         elif data[0] == 2 and self.pid and len(data) >= 16:
             offset, end = 12 + (int.from_bytes(data[10:12], "big") & 4095), len(data) - 4
-            tracks = []
+            tracks, video_codec = [], None
             while offset + 5 <= end:
                 stream_type = data[offset]
                 pid = int.from_bytes(data[offset + 1:offset + 3], "big") & 8191
@@ -67,12 +68,14 @@ class Table(Sections):
                 offset += 5
                 if offset + size > end:
                     return
+                if video_codec is None and stream_type in VIDEO_TYPES:
+                    video_codec = VIDEO_TYPES[stream_type]
                 if stream_type in AUDIO_TYPES or stream_type == 0x06:
                     private, language, role, component = describe_audio(data[offset:offset + size])
                     if stream_type in AUDIO_TYPES or private:
                         tracks.append({"pid": pid, "language": language, "role": role, "component": component})
                 offset += size
-            self.catalog.update(int.from_bytes(data[3:5], "big"), tracks)
+            self.catalog.update(int.from_bytes(data[3:5], "big"), tracks, video_codec)
 
 
 class AudioTracks:
@@ -80,6 +83,7 @@ class AudioTracks:
         self.on_table = on_table
         self.tables = {0: Table(self, 0)}
         self.tracks = {}
+        self.video_codecs = {}
         self.condition = Condition()
         self.closed = False
 
@@ -89,14 +93,19 @@ class AudioTracks:
     def packet(self, pid, packet):
         self.tables[pid].packet(packet, None)
 
-    def update(self, sid, tracks):
+    def update(self, sid, tracks, video_codec=None):
         with self.condition:
             self.tracks[sid] = tracks
+            self.video_codecs[sid] = video_codec
             self.condition.notify_all()
 
     def snapshot(self):
         with self.condition:
             return dict(self.tracks)
+
+    def video_codec(self, sid):
+        with self.condition:
+            return self.video_codecs.get(sid)
 
     def wait(self, sid, timeout=2.5):
         with self.condition:

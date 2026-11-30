@@ -483,7 +483,15 @@
               </span>
               <input id="scan-fresh" type="checkbox" aria-labelledby="scan-location-label" aria-describedby="scan-location-help" disabled>
             </label>
-            <details class="range">
+            <details id="solo-cable" class="range" hidden>
+              <summary data-en="Cable (DVB-C)">Cable (DVB-C)</summary>
+              <div class="range-inputs">
+                <label><input id="cable-enabled" type="checkbox"><span data-en="Scan cable">Buscar en cable</span></label>
+                <label>MHz <input id="cable-frequency" type="number" min="42" max="1002" step=".001" value="330" disabled required></label>
+                <label>kSym/s <input id="cable-rate" type="number" min="1000" max="7200" value="6900" disabled required></label>
+              </div>
+            </details>
+            <details id="terrestrial-range" class="range">
               <summary>Rango UHF</summary>
               <div class="range-inputs">
                 <label>Desde <input id="first" type="number" min="21" max="48" value="21" required></label>
@@ -951,6 +959,7 @@
           <fieldset id="capture-quality" class="capture-field">
             <legend>Calidad de vídeo</legend>
             <div class="capture-resolutions">
+              <label id="capture-auto" class="capture-choice" hidden><input type="radio" name="quality" value="0" disabled><span><strong data-en="Automatic">Automática</strong><span data-en="Original H.264 video when compatible. Otherwise 1080p.">Vídeo H.264 original si es compatible. En otros canales, 1080p.</span></span></label>
               <label class="capture-choice"><input type="radio" name="quality" value="2160"><span><strong>4K <small>UHD</small></strong><span>Máxima exigencia</span></span></label>
               <label class="capture-choice"><input type="radio" name="quality" value="1080" checked><span><strong>1080p <small>Full HD</small></strong><span>Recomendada</span></span></label>
               <label class="capture-choice"><input type="radio" name="quality" value="720"><span><strong>720p <small>HD</small></strong><span>Menor carga</span></span></label>

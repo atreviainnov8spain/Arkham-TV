@@ -1,0 +1,19 @@
+{
+  "version": "1.12.15",
+  "title": "Hauppauge WinTV-soloHD en Linux",
+  "changes": [
+    [
+      "compatibilidad",
+      "Compatibilidad con el soloHD USB 2040:8268 mediante el controlador DVB de Linux. Búsqueda por antena en DVB-T/T2 y por frecuencia y tasa de símbolos en cable DVB-C."
+    ],
+    [
+      "compatibilidad",
+      "El mando permite cambiar de canal en la vista En directo con la asignación de teclas preparada en Ubuntu."
+    ]
+  ],
+  "english": [
+    "Hauppauge WinTV-soloHD on Linux",
+    "Support for the 2040:8268 soloHD through Linux DVB. Scan DVB-T/T2 with an antenna or enter a frequency and symbol rate for DVB-C cable.",
+    "With the Ubuntu handset mapping installed, use the remote to change channels in the live view."
+  ]
+}

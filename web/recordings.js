@@ -2,6 +2,15 @@
 
 const recordingQualities = { 480: "480p", 720: "720p", 1080: "1080p", 2160: "4K" };
 
+function recordingQuality(job) {
+  if (job.quality === 0) {
+    if (job.videoMode === "copy") return arkhamLanguage.f("Vídeo original", "Original video");
+    if (job.videoMode === "1080p") return "1080p";
+    return arkhamLanguage.f("Automática", "Automatic");
+  }
+  return recordingQualities[job.quality];
+}
+
 function recordingIcon(name) {
   const namespace = "http://www.w3.org/2000/svg";
   const icon = document.createElementNS(namespace, "svg");
@@ -43,6 +52,10 @@ function createCaptureOptions({ action, current }) {
   const qualityField = el("capture-quality");
   const note = el("capture-audio-note");
   const { t } = arkhamLanguage;
+  const automatic = Boolean(window.arkhamLinux);
+  const automaticChoice = el("capture-auto");
+  automaticChoice.hidden = !automatic;
+  automaticChoice.querySelector("input").disabled = !automatic;
   const qualityKey = "arkhamtv.recording-quality";
   let resolve;
   let result;
@@ -63,7 +76,8 @@ function createCaptureOptions({ action, current }) {
       const hdmi = Boolean(channel.hdmi);
       const fourK = form.querySelector('input[name="quality"][value="2160"]');
       fourK.disabled = fourK.closest("label").hidden = hdmi;
-      form.elements.quality.value = Object.hasOwn(recordingQualities, saved) && !(hdmi && saved === "2160") ? saved : "1080";
+      const fixedQuality = Object.hasOwn(recordingQualities, saved) && !(hdmi && saved === "2160");
+      form.elements.quality.value = fixedQuality ? saved : automatic ? "0" : "1080";
     }
     const tracks = channel.audioTracks || [];
     const main = tracks.find(track => !track.role) || tracks[0];
@@ -111,7 +125,7 @@ function createCaptureOptions({ action, current }) {
     const quality = Number(fields.get("quality"));
     const audio = fields.get("audioPid");
     result = { audioPid: audio ? Number(audio) : null };
-    if (!qualityField.disabled && Object.hasOwn(recordingQualities, quality)) {
+    if (!qualityField.disabled && (Object.hasOwn(recordingQualities, quality) || (automatic && quality === 0))) {
       result.quality = quality;
       try { localStorage.setItem(qualityKey, String(quality)); } catch { /* Optional preference. */ }
     }
@@ -318,7 +332,7 @@ function createRecordings({ action, openRecording, chooseCapture, transcribeReco
     if (job.id === playbackId) return;
     playbackId = job.id;
     el("recorded-name").textContent = job.title;
-    el("recorded-meta").textContent = job.channel.name + " · " + date.format(job.start * 1000) + (job.quality ? " · " + recordingQualities[job.quality] : "");
+    el("recorded-meta").textContent = job.channel.name + " · " + date.format(job.start * 1000) + (recordingQuality(job) ? " · " + recordingQuality(job) : "");
     showPlaybackError("");
     recordedVideo.src = "/grabacion/" + job.id + ".mp4";
     recordingStartup.start();
@@ -409,7 +423,7 @@ function createRecordings({ action, openRecording, chooseCapture, transcribeReco
     const metadata = document.createElement("small");
     const playable = Boolean(job.file && ["done", "error"].includes(job.state));
     const illustrated = showThumbnails && playable;
-    const quality = recordingQualities[job.quality];
+    const quality = recordingQuality(job);
     title.textContent = job.title;
     const when = date.format(job.start * 1000);
     const audio = job.audio ? trackLabel(job.audio, 0) : null;

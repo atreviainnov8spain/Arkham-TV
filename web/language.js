@@ -435,6 +435,8 @@ Sintonizador conectado al controlador DVB de Ubuntu.|Tuner connected to the Ubun
 Tu usuario no tiene acceso al sintonizador DVB. Comprueba el grupo video y vuelve a iniciar sesión.|Your account cannot access the DVB tuner. Check the video group and sign in again.
 No se pudo consultar el sintonizador DVB. Comprueba el controlador de Ubuntu.|Could not query the DVB tuner. Check the Ubuntu driver.
 El sintonizador no admite DVB-T ni DVB-T2.|The tuner supports neither DVB-T nor DVB-T2.
+Hauppauge soloHD conectado por USB.|Hauppauge soloHD connected via USB.
+Sin canales DVB-C. Revisa la frecuencia, la tasa de símbolos y la toma de cable.|No DVB-C channels found. Check the frequency, symbol rate and cable signal.
 A835 conectado por USB|A835 connected via USB
 Activa el permiso de acceso DVB de Arkham TV en Ubuntu.|Enable DVB access for Arkham TV in Ubuntu.
 A835 detectado. Ejecuta preparar.command para instalar el firmware.|A835 detected. Run preparar.command to install its firmware.

@@ -71,14 +71,29 @@ class AudioLevels:
                     for pts, rms, peak, spectrum in self.samples
                     if position - 0.16 <= pts + offset <= position + 2]
 
+    def set_video_start(self, value):
+        try:
+            start = float(value)
+        except (TypeError, ValueError):
+            return
+        if math.isfinite(start):
+            with self.lock:
+                if self.video_start is None:
+                    self.video_start = start
+
     def read(self, output):
         pending = {}
         pts, rms, peaks = None, {}, {}
         with output:
             for line in output:
-                if line.startswith(b"video:0:"):
-                    with self.lock:
-                        self.video_start = float(line.split(b":")[2])
+                if line.startswith(b"video:"):
+                    # Ignore unavailable timestamps until the first real PTS.
+                    # Streamcopy supplies its clock from the first MP4 fragment.
+                    try:
+                        start = float(line.split(b":")[2])
+                    except (ValueError, IndexError):
+                        continue
+                    self.set_video_start(start)
                 elif line.startswith(b"frame:"):
                     match = FRAME_TIME.match(line)
                     pts = int(match[1]) / 48000 if match else None

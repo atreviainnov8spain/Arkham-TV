@@ -14,7 +14,7 @@ case "$mode" in
     exec sudo apt-get install python3-gi gir1.2-gtk-3.0 gir1.2-gstreamer-1.0 gir1.2-webkit2-4.1 \
       gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-tools gstreamer1.0-pulseaudio pulseaudio-utils ;;
   --help|-h)
-    printf '%s\n' 'Abre la ventana de Arkham TV en Ubuntu.' '  --preparar       Instala el firmware del A835 o A835B si falta.' \
+    printf '%s\n' 'Abre la ventana de Arkham TV en Ubuntu.' '  --preparar       Prepara el firmware del A835 o A835B.' \
       '  --preparar-ventana  Instala las bibliotecas de la ventana y los códecs de Ubuntu.' \
       '  --diagnostico    Comprueba el sintonizador y las herramientas.' \
       '  --sin-navegador  Inicia el servidor y muestra la dirección en Terminal.' \
@@ -81,7 +81,7 @@ cd "$work"
 case "$mode" in
   --preparar) /usr/bin/python3 -B preparar.py; exit $? ;;
   --diagnostico)
-    /usr/bin/python3 -B -c 'from app import probe; import json; print(json.dumps(probe(), ensure_ascii=False, indent=2))'
+    /usr/bin/python3 -B -c 'from app import probe, ROOT; from native.diagnostics import report; from pathlib import Path; import json, sys; print(json.dumps(report(ROOT, Path(sys.argv[1]), probe()), ensure_ascii=False, indent=2))' "$storage"
     ffmpeg -version | sed -n '1p'
     exit 0 ;;
 esac

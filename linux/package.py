@@ -18,7 +18,7 @@ from native.changelog import release_version
 from native.local_ai import TOOLS as AI_TOOLS
 
 ARCHITECTURES = {"x86_64": 62, "aarch64": 183}
-DEBIAN_REVISION = 2
+DEBIAN_REVISION = 1
 ICON = ROOT / "assets/arkhamtv-icon.png"
 DESKTOP_ENTRY = ROOT / "linux/com.arkhamtv.desktop.desktop"
 
@@ -68,6 +68,7 @@ def stage_release(directory):
     history.write_text(json.dumps([release, *older], ensure_ascii=False), encoding="utf-8")
     translations.write_text(json.dumps({**languages, version: english}, ensure_ascii=False), encoding="utf-8")
     (assets / "version.txt").write_text(version + "\n", encoding="ascii")
+    (assets / "linux-build.txt").write_text(str(DEBIAN_REVISION) + "\n", encoding="ascii")
     return release_version(directory)
 
 

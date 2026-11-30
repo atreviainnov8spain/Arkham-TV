@@ -26,14 +26,16 @@ from native.audio import AudioLevels, FLAT, audio_chain, valid_gains
 from native.channels import clean_channel_name
 from native.changelog import load_changelog, render_changelog
 from native.devices import USB_MODELS
+from native import solohd
 from native.guide import Guide
 from native.local_ai import AIError, LocalAI
 from native import hdmi, movies
-from native.recordings import RecordingError, Recordings, RECORDING_QUALITIES
+from native.recordings import AUTO_QUALITY, RecordingError, Recordings, RECORDING_QUALITIES, default_recording_folder
 from native.audio_tracks import match_track, primary_track
 from native.mobile import MobileSession
 from native.signal_analysis import SignalAnalysis
 from native.transport import Transport
+from native.linux_playback import LIVE_FRAGMENT_CLOCK, MSE_TIMELINE_OFFSET, can_copy_video
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -42,10 +44,11 @@ CHANGELOG = render_changelog(load_changelog(ROOT, APP_VERSION)).encode("utf-8")
 CHANNEL_LOGOS = ROOT / "assets" / "canales"
 TOOLS = ("ffmpeg", "ffprobe")
 MIN_CHANNEL, MAX_CHANNEL = 21, 48
-SCAN_LIMIT = 600
+SCAN_LIMIT = 900 if platform.system() == "Darwin" else 600
 MAX_AUDIO_DELAY_MS = 2000
 # Allow the recorder to catch up after a short burst of work without delaying live playback.
 RECORDING_BUFFER_BYTES = 32 * 1024 * 1024
+LINUX_PLAYBACK_BUFFER_BYTES = 16 * 1024 * 1024
 RECORDING_BUFFER_ERROR = "La grabación no pudo seguir el ritmo de la emisión. Prueba con una resolución más baja."
 ENV = {**os.environ, "LC_ALL": "C"}
 VIDEO_ENCODER = (
@@ -79,9 +82,9 @@ def mac_usb():
         product = re.search(r'"idProduct" = (\d+)', device)
         if vendor and product:
             identifier = f"{int(vendor[1]):04x}:{int(product[1]):04x}"
-            if identifier == "07ca:a835":
+            if identifier == solohd.DEVICE:
                 return identifier
-            if identifier in USB_MODELS:
+            if identifier == "07ca:a835" or (identifier in USB_MODELS and detected is None):
                 detected = detected or identifier
     return detected
 
@@ -96,6 +99,12 @@ def probe():
     device = mac_usb()
     if not device:
         message = "Conecta un sintonizador de TV compatible al Mac."
+    elif device == solohd.DEVICE:
+        missing = [tool for tool in TOOLS if not shutil.which(tool)]
+        return {"usb": device, "name": solohd.MODEL, "connected": True, "ready": not missing,
+                "systems": ["DVB-T", "DVB-T2", "DVB-C"], "soloHD": True,
+                "message": "Hauppauge soloHD conectado por USB." if not missing else
+                           "Faltan herramientas de reproducción: " + ", ".join(missing)}
     elif device != "07ca:a835":
         message = f"{USB_MODELS[device]} detectado por USB. Esta variante se puede sintonizar en Ubuntu."
     elif not FIRMWARE.is_file():
@@ -201,10 +210,11 @@ class TV:
         self.stream = None
         self.capture = None
         self.live_audio = {}
+        self.linux_copy_failed = set()
+        self.linux_copy_reason = {}
         self.rf_signal = None
         self.recording = None
-        video_folder = Path.home() / ("Movies" if platform.system() == "Darwin" else "Videos")
-        self.recordings = Recordings(data, video_folder / "Arkham TV")
+        self.recordings = Recordings(data, default_recording_folder())
         self.stream_error = None
         self.hdmi_permissions = set()
         self.autoplay_pending = False
@@ -241,9 +251,14 @@ class TV:
                 stream = {
                     "id": self.stream["id"], "channel": self.stream["channel"],
                     "url": f'/tv/{self.stream["id"]}/live.m3u8',
-                    "ready": self.stream["playlist"].is_file(),
+                    "ready": not self.stream.get("checking_scan_type") and self.stream["playlist"].is_file(),
                     "audioPid": self.stream["audioPid"],
                 }
+                if platform.system() == "Linux":
+                    stream.update(hlsTimelineOffset=MSE_TIMELINE_OFFSET,
+                                  videoMode=self.stream.get("video_mode", "encode"),
+                                  videoCodec=self.stream.get("video_codec"),
+                                  videoFallback=self.linux_copy_reason.get(self.stream["channel"]))
                 if source := self.stream.get("hdmi"):
                     stream["hdmi"] = {"id": source[0]["id"], "name": source[0]["name"], "audio": source[1]["id"],
                                       "deinterlace": source[0].get("deinterlace", "auto"), "gain": source[1].get("gain", 0)}
@@ -374,23 +389,41 @@ class TV:
         hardware = probe()
         if not hardware["ready"]:
             raise TunerError(hardware["message"])
+        return hardware
 
-    def start_scan(self, first=MIN_CHANNEL, last=MAX_CHANNEL, *, guide=False, fresh=False):
+    def start_scan(self, first=MIN_CHANNEL, last=MAX_CHANNEL, *, guide=False, fresh=False, cable=None):
         with self.lock:
             if self.recording:
                 raise TunerError("Espera a que termine la grabación antes de buscar frecuencias.")
             if self.job:
                 raise TunerError("Ya hay una búsqueda en curso.")
-            frequencies = sorted({c["uhf"] for c in self.channels.values()}) if guide else list(range(first, last + 1))
+            hardware = self.require_hardware()
+            solo = bool(hardware and hardware.get("soloHD"))
+            if cable is not None and (not solo or "DVB-C" not in hardware.get("systems", ["DVB-C"])):
+                raise TunerError("Conecta el Hauppauge soloHD para buscar en DVB-C.")
+            frequencies = (sorted({c["uhf"] for c in self.channels.values() if solo or c.get("system") != "DVB-C"})
+                           if guide else list(range(first, last + 1)))
+            if cable is not None:
+                frequencies = [0]
             if not frequencies:
                 raise TunerError("Sintoniza tus canales antes de actualizar la guía.")
-            self.require_hardware()
             resume = self.stream["channel"] if guide and self.stream and not self.stream.get("hdmi") else None
             self.stop_stream()
             self.stream_error = None
             folder = Path(tempfile.mkdtemp(prefix="scan-", dir=self.data))
             log, output = folder / "scan.log", folder / "resultados.json"
-            command = native_command("guide", *frequencies) if guide else native_command("scan", first, last)
+            if solo:
+                if cable is not None:
+                    args = ["cable", solohd.mux_spec(cable)]
+                elif guide:
+                    args = ["guide", *sorted({solohd.mux_spec(ch) for ch in self.channels.values()
+                                              if ch["uhf"] or ch.get("system") == "DVB-C"})]
+                else:
+                    args = ["scan", str(first), str(last)]
+                module = "native.dvb_linux" if sys.platform == "linux" else "native.solohd"
+                command = [sys.executable, "-m", module, *args]
+            else:
+                command = native_command("guide", *frequencies) if guide else native_command("scan", first, last)
             try:
                 with log.open("wb") as log_file, output.open("wb") as channels_file:
                     process = subprocess.Popen(
@@ -402,10 +435,12 @@ class TV:
                 raise
             self.scan = {"state": "running", "kind": "guide" if guide else "channels", "first": frequencies[0],
                          "last": frequencies[-1], "current": frequencies[0], "progress": 0, "resume": bool(resume)}
+            if cable is not None:
+                self.scan["cableFrequency"] = cable["frequency"]
             if not guide:
                 self.scan["count"] = 0
             self.job = {"folder": folder, "log": log, "output": output, "process": process,
-                        "started": time.monotonic(), "frequencies": frequencies, "resume": resume, "fresh": fresh}
+                        "started": time.monotonic(), "frequencies": frequencies, "resume": resume, "fresh": fresh, "solo": solo}
             return self.scan
 
     def autoplay(self):
@@ -427,7 +462,7 @@ class TV:
             return
         if self.autoplay_channels is None:
             channels = (identifier for identifier, channel in self.channels.items()
-                        if not self.recording or channel["uhf"] == self.capture.uhf)
+                        if not self.recording or self.capture.matches(channel))
             self.autoplay_channels = iter(sorted(channels, key=lambda channel: channel != self.last_channel))
         channel = next(self.autoplay_channels, None)
         if channel is None:
@@ -469,7 +504,11 @@ class TV:
             if channels:
                 first, last = self.scan["first"], self.scan["last"]
                 previous_channels = {} if job["fresh"] else self.channels
-                merged = {key: channel for key, channel in previous_channels.items() if not first <= channel["uhf"] <= last}
+                if cable_frequency := self.scan.get("cableFrequency"):
+                    merged = {key: ch for key, ch in previous_channels.items()
+                              if ch.get("system") != "DVB-C" or ch["frequency"] != cable_frequency}
+                else:
+                    merged = {key: ch for key, ch in previous_channels.items() if not first <= ch["uhf"] <= last}
                 for channel in channels.values():
                     previous = previous_channels.get(channel["id"])
                     if previous and channel["name"] == f"Servicio {channel['sid']}":
@@ -487,8 +526,10 @@ class TV:
             self.rf_signal = "LOCKED" in signals if signals else True if channels else None
             if not channels:
                 message = ("Sin canales DVB-T ni DVB-T2. Revisa la antena o prueba otro rango UHF."
-                           if platform.system() == "Linux" else
+                           if platform.system() == "Linux" or job.get("solo") else
                            "Sin canales DVB-T. Revisa la antena o prueba otro rango UHF.")
+                if self.scan.get("cableFrequency"):
+                    message = "Sin canales DVB-C. Revisa la frecuencia, la tasa de símbolos y la toma de cable."
             self.scan = {"state": "done", "kind": kind, "progress": 100, "count": len(channels), "message": message}
         except (OSError, ValueError, TunerError) as error:
             self.scan = {"state": "error", "kind": kind, "message": str(error)}
@@ -564,11 +605,11 @@ class TV:
             if self.recording and self.recording["job"].get("manual") and self.recording["job"]["channel"]["id"] != channel_id:
                 if self.recording["finishing"] is None:
                     self.end_recording()
-                if channel["uhf"] != self.capture.uhf:
+                if not self.capture.matches(channel):
                     self.flush_recording()
-            if self.recording and channel["uhf"] != self.capture.uhf:
+            if self.recording and not self.capture.matches(channel):
                 raise TunerError(f"Grabando en UHF {self.capture.uhf}. Elige un canal de esa frecuencia o detén la grabación.")
-            reuse = bool(self.capture and self.capture.uhf == channel["uhf"] and self.capture.process.poll() is None)
+            reuse = bool(self.capture and self.capture.matches(channel) and self.capture.process.poll() is None)
             if source and reuse:
                 reuse = bool(self.stream and source == self.stream.get("hdmi"))
             self.stop_stream(cancel_autoplay=not automatic, keep_capture=reuse)
@@ -609,23 +650,40 @@ class TV:
                 pid = track["pid"] if track else None
                 program = f"0:p:{channel['sid']}"
                 audio_map = f"0:i:{pid}" if pid is not None else f"{program}:a:0?"
+                codec = "h264" if source else capture.audio.video_codec(channel["sid"]) or channel.get("videoCodec")
+                copy_video = platform.system() == "Linux" and can_copy_video(codec, delay,
+                    failed=channel_id in self.linux_copy_reason or channel_id in self.linux_copy_failed,
+                    profile=channel.get("videoProfile", ""))
+                if copy_video or (not source and channel_id in self.linux_copy_reason):
+                    # Copy needs SPS/PPS. A compatibility restart on the same
+                    # multiplex must also wait for fresh PAT/PMT and video headers.
+                    probe_options = ["-analyzeduration", "4000000", "-probesize", "12000000"]
+                video_args = (["-c:v", "copy"] if copy_video else
+                    ["-vf", video_filter,
+                     *(["-force_key_frames", "expr:gte(t,n_forced*2)"] if source else []),
+                     *VIDEO_ENCODER, *video_options,
+                     *(["-threads:v", "2"] if platform.system() == "Linux" else []),
+                     "-pix_fmt", "yuv420p", "-g", "120" if source else "50"])
+                stats_args = ([] if copy_video else
+                    ["-stats_enc_pre:v", "pipe:1", "-stats_enc_pre_fmt:v", "video:{n}:{t}"])
                 with (folder / "ffmpeg.log").open("wb") as log:
                     encoder = subprocess.Popen(
                         ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "warning",
+                         *(["-threads:v", "2", "-filter_threads", "1"] if platform.system() == "Linux" else []),
                          *probe_options, "-f", "mpegts",
                          "-i", "pipe:0", "-map", f"{program}:v:0", "-map", audio_map,
-                         "-vf", video_filter,
-                         *(["-force_key_frames", "expr:gte(t,n_forced*2)"] if source else []),
-                         *VIDEO_ENCODER, *video_options, "-pix_fmt", "yuv420p", "-g", "120" if source else "50",
-                         "-stats_enc_pre:v", "pipe:1", "-stats_enc_pre_fmt:v", "video:{n}:{t}",
+                         *video_args,
+                         *stats_args,
                          "-af", audio_filter, "-c:a", "aac", "-ac", "2", "-b:a", "128k",
                          "-f", "hls", "-hls_segment_type", "fmp4", "-hls_time", "2",
+                         *(LIVE_FRAGMENT_CLOCK if sys.platform == "linux" else ()),
                          "-hls_list_size", "6", "-hls_delete_threshold", "3",
                          "-hls_flags", "delete_segments+independent_segments+temp_file+program_date_time",
                          "-hls_segment_filename", str(folder / "segment-%06d.m4s"), str(playlist)],
                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, env=ENV,
                     )
-                feed = capture.attach(encoder.stdin)
+                feed = capture.attach(encoder.stdin, **({"buffer_bytes": LINUX_PLAYBACK_BUFFER_BYTES}
+                    if platform.system() == "Linux" else {}))
                 if source and not reuse:
                     capture.worker.start()
             except OSError:
@@ -642,6 +700,12 @@ class TV:
             self.stream = {"id": secrets.token_hex(8), "channel": channel_id, "folder": folder,
                            "playlist": playlist, "started": time.monotonic(),
                            "feed": feed, "encoder": encoder, "levels": levels, "audioPid": pid}
+            if platform.system() == "Linux":
+                self.stream.update(video_mode="copy" if copy_video else "encode", video_codec=codec)
+                if copy_video and not source and os.environ.get("ARKHAM_SNAP_PARALLELS") == "1":
+                    # Inspect the first fragment before WebKit can attach to it.
+                    # Some interlaced H.264 broadcasts hang its MSE process.
+                    self.stream["checking_scan_type"] = True
             if source:
                 self.stream["hdmi"] = source
             if capture.analysis:
@@ -650,10 +714,42 @@ class TV:
             self.stream["levels_worker"] = worker
             worker.start()
 
+    def playback_fallback(self, stream_id, reason="decoder"):
+        with self.lock:
+            stream = self.stream
+            if (platform.system() != "Linux" or not stream or stream["id"] != stream_id or
+                    stream.get("video_mode") != "copy"):
+                return False
+            if reason != "snap-parallels-interlaced":
+                self.linux_copy_failed.add(stream["channel"])
+            self.linux_copy_reason[stream["channel"]] = reason
+            try:
+                self.start_stream(stream["channel"], source=stream.get("hdmi"))
+            except (OSError, TunerError) as error:
+                self.stop_stream(cancel_autoplay=False)
+                self.stream_error = str(error)
+                return False
+            return True
+
+    def start_mobile(self, address, language):
+        return self.mobile.start(address, language)
+
+    def stop_mobile(self):
+        self.mobile.stop()
+
     def ensure_transport(self, channel, *, source=None):
         if self.capture is None:
             self.rf_signal = None
-            command = hdmi.capture_command(*source) if source else native_command("stream", channel["uhf"])
+            if source:
+                command = hdmi.capture_command(*source)
+            elif sys.platform == "darwin" and mac_usb() == solohd.DEVICE:
+                command = [sys.executable, "-m", "native.solohd", "stream", solohd.mux_spec(channel)]
+            elif sys.platform == "linux" and channel.get("system") in {"DVB-T", "DVB-T2", "DVB-C"}:
+                command = native_command("stream", solohd.mux_spec(channel))
+            elif channel.get("system") == "DVB-C":
+                raise TunerError("Conecta el Hauppauge soloHD para este canal de cable.")
+            else:
+                command = native_command("stream", channel["uhf"])
             self.capture = Transport(command, channel, self.guide, self.data, ROOT,
                                      analysis=SignalAnalysis() if SIGNAL_ANALYSIS and not source else None,
                                      teletext=SIGNAL_ANALYSIS and not source)
@@ -837,7 +933,7 @@ class TV:
                 self.job = None
                 self.scan = {"state": "error", "message": "La búsqueda se detuvo para iniciar una grabación."}
             self.autoplay_pending = False
-            if self.capture and self.capture.uhf != channel["uhf"]:
+            if self.capture and not self.capture.matches(channel):
                 self.stop_stream()
                 self.stream_error = f"Grabación en UHF {channel['uhf']}. Puedes ver otro canal de esa frecuencia."
             capture = self.ensure_transport(channel)
@@ -858,21 +954,38 @@ class TV:
                 # Jobs scheduled by older releases retain their original multitrack behavior.
                 description = f"{program}:a:disp:visual_impaired"
                 audio_map = ["-map", f"{program}:a?", "-map", f"-{description}?", "-map", f"{description}?"]
+            copy_video = (sys.platform == "linux" and job.get("quality") == AUTO_QUALITY and
+                          can_copy_video("h264" if channel["id"] == hdmi.CHANNEL_ID else capture.audio.video_codec(channel["sid"]),
+                                         0, failed=channel["id"] in self.linux_copy_failed,
+                                         profile=channel.get("videoProfile")))
+            if copy_video:
+                video_args = ["-c:v", "copy"]
+            else:
+                video_args = [
+                    "-vf", f"bwdif=mode=send_frame:deint=interlaced,scale={width}:{height}:"
+                           "force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1",
+                    *video, *(["-threads:v", "2"] if sys.platform == "linux" else []),
+                    "-pix_fmt", "yuv420p", "-fps_mode", "cfr", "-g", "50",
+                ]
             with (self.data / "grabacion.log").open("wb") as log:
                 process = subprocess.Popen(
-                    ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "warning", "-y",
-                     "-analyzeduration", "3000000", "-probesize", "5000000", "-f", "mpegts", "-i", "pipe:0",
+                    [*(["/usr/bin/nice", "-n", "8"] if platform.system() == "Linux" else []),
+                     "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "warning", "-y",
+                     *(["-threads:v", "2", "-filter_threads", "1"] if platform.system() == "Linux" else []),
+                     "-analyzeduration", "4000000" if copy_video else "3000000",
+                     "-probesize", "12000000" if copy_video else "5000000", "-f", "mpegts", "-i", "pipe:0",
                      "-map", f"{program}:v:0", *audio_map,
                      "-disposition:a", "-default", "-disposition:a:0", "+default",
-                     "-vf", f"bwdif=mode=send_frame:deint=interlaced,scale={width}:{height}:"
-                            "force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1",
-                     *video, "-pix_fmt", "yuv420p", "-fps_mode", "cfr", "-g", "50",
+                     *video_args,
                      "-af", "aresample=48000:async=100", "-c:a", "aac", "-ac", "2", "-b:a", "256k",
                      # Write the MP4 header after seeing both tracks so it can retain their initial offset.
                      "-movflags", "+frag_keyframe+delay_moov+default_base_moof", str(path)],
                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log, env=ENV,
                 )
-            active = self.recordings.update(job, state="recording", file=str(path))
+            details = {}
+            if sys.platform == "linux" and job.get("quality") == AUTO_QUALITY:
+                details["videoMode"] = "copy" if copy_video else "1080p"
+            active = self.recordings.update(job, state="recording", file=str(path), **details)
             feed = capture.attach(process.stdin, buffer_bytes=RECORDING_BUFFER_BYTES)
         except (OSError, RecordingError):
             if process:
@@ -957,6 +1070,7 @@ class TV:
             if self.stream:
                 stream = self.stream
                 self.stream = None
+                self.mobile.stream_stopped(stream["id"])
                 self.capture.detach(stream["feed"])
                 terminate(stream["encoder"])
                 stream["feed"].worker.join(timeout=2)
@@ -968,6 +1082,11 @@ class TV:
     def check_stream(self):
         stream = self.stream
         if not stream:
+            return
+        if (platform.system() == "Linux" and stream.get("video_mode") == "copy" and
+                (stream["encoder"].poll() is not None or
+                 (not stream["playlist"].is_file() and time.monotonic() - stream["started"] > 12))):
+            self.playback_fallback(stream["id"], "encoder-exit" if stream["encoder"].poll() is not None else "start-timeout")
             return
         try:
             stale = time.time() - stream["playlist"].stat().st_mtime > 24
@@ -991,10 +1110,8 @@ class TV:
         elif stream["playlist"].is_file():
             if stream["levels"].origin is None:
                 stream["levels"].playlist(stream["playlist"].read_bytes())
-            if stream.get("hdmi"):
-                return
             self.remember_stream_size(stream)
-            if self.last_channel == stream["channel"]:
+            if self.stream is not stream or self.last_channel == stream["channel"]:
                 return
             self.last_channel = stream["channel"]
             try:
@@ -1005,16 +1122,49 @@ class TV:
                 print(error, flush=True)
 
     def remember_stream_size(self, stream):
-        channel = self.channels[stream["channel"]]
-        if stream.get("size_checked"):
+        channel = self.channels.get(stream["channel"])
+        copy_clock = stream.get("video_mode") == "copy" and stream["levels"].video_start is None
+        if channel is None and not copy_clock:
             return
-        stream["size_checked"] = True
+        if stream.get("size_checked") and (not copy_clock or stream.get("clock_checked")):
+            return
         try:
+            source = str(stream["folder"] / "init.mp4")
+            payload = None
+            if copy_clock:
+                # The first listed segment may already have rolled out of the
+                # playlist while its file is still available on disk.
+                with (stream["folder"] / "init.mp4").open("rb") as inp:
+                    payload = inp.read(1024 * 1024)
+                with (stream["folder"] / "segment-000000.m4s").open("rb") as inp:
+                    payload += inp.read(32 * 1024 * 1024)
+                source = "pipe:0"
             probe = subprocess.check_output(
-                ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
-                 "-of", "json", str(stream["folder"] / "init.mp4")], timeout=2, stderr=subprocess.DEVNULL,
+                ["ffprobe", "-v", "error", *(["-threads", "1"] if platform.system() == "Linux" else []),
+                 *([] if copy_clock else ["-select_streams", "v:0"]),
+                 "-show_entries", "stream=codec_type,width,height,field_order:packet=dts_time", "-of", "json", source],
+                input=payload, timeout=2, stderr=subprocess.DEVNULL,
             )
-            size = next(iter(json.loads(probe).get("streams", [])), {})
+            metadata = json.loads(probe)
+            size = next((row for row in metadata.get("streams", []) if row.get("codec_type") == "video"), {})
+            stream["size_checked"] = True
+            if stream.pop("checking_scan_type", False) and size.get("field_order") != "progressive":
+                self.playback_fallback(stream["id"], "snap-parallels-interlaced")
+                return
+            if copy_clock:
+                stream["clock_checked"] = True
+                # HLS.js normalises fragmented MP4 to the earliest decode time
+                # of ALL tracks, not to the first retained video keyframe.
+                # In a non-seekable MP4 the demuxer may emit the entire video
+                # run before the earlier audio packets of the same fragment.
+                timestamps = (float(row["dts_time"]) for row in metadata.get("packets", [])
+                              if row.get("dts_time") not in (None, "N/A"))
+                stream["levels"].set_video_start(min(timestamps, default=None))
+                if stream["levels"].video_start is None:
+                    self.playback_fallback(stream["id"], "clock")
+                    return
+            if not channel:
+                return
             if not (size.get("width", 0) > 0 and size.get("height", 0) > 0):
                 return
             if (channel.get("width"), channel.get("height")) == (size["width"], size["height"]):
@@ -1022,15 +1172,21 @@ class TV:
             channels = {**self.channels, channel["id"]: {**channel, "width": size["width"], "height": size["height"]}}
             write_json(self.channels_path, list(channels.values()))
             self.channels = channels
-        except (OSError, subprocess.SubprocessError, ValueError):
+        except (OSError, subprocess.SubprocessError, ValueError, StopIteration):
             # The live stream can play even when its size could not be saved.
-            pass
+            stream["size_checked"] = True
+            if copy_clock:
+                stream["clock_attempts"] = stream.get("clock_attempts", 0) + 1
+                if stream["clock_attempts"] >= 2:
+                    stream["clock_checked"] = True
+                    self.playback_fallback(stream["id"], "clock")
 
     def maintenance(self, stop):
         while not stop.wait(0.5):
             with self.lock:
                 self.finish_scan()
                 self.check_stream()
+                self.mobile.maintain(self.stream)
                 try:
                     self.check_recordings()
                 except OSError as error:
@@ -1167,6 +1323,23 @@ def handler(tv):
                 except (BrokenPipeError, ConnectionResetError):
                     pass
 
+        def send_video_file(self, handle, length):
+            start, stop, content_range, status = self.video_range(length)
+            self.send_file_headers(stop - start, "video/mp4", status, content_range)
+            if self.command == "HEAD" or start == stop:
+                return
+            try:
+                if sys.platform == "linux":
+                    # socket.sendfile handles short sends and provides a buffered fallback.
+                    self.connection.sendfile(handle, offset=start, count=stop - start)
+                else:
+                    handle.seek(start)
+                    while start < stop and (chunk := handle.read(min(256 * 1024, stop - start))):
+                        self.wfile.write(chunk)
+                        start += len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
         def send_recording(self, identifier):
             try:
                 with tv.lock:
@@ -1175,17 +1348,7 @@ def handler(tv):
                 self.send_json({"error": "No se encuentra el archivo de esta grabación."}, HTTPStatus.NOT_FOUND)
                 return
             with handle:
-                start, stop, content_range, status = self.video_range(length)
-                self.send_file_headers(stop - start, "video/mp4", status, content_range)
-                if self.command == "HEAD":
-                    return
-                handle.seek(start)
-                try:
-                    while start < stop and (chunk := handle.read(min(256 * 1024, stop - start))):
-                        self.wfile.write(chunk)
-                        start += len(chunk)
-                except (BrokenPipeError, ConnectionResetError):
-                    pass
+                self.send_video_file(handle, length)
 
         def recording_thumbnail(self, identifier):
             # Decode one image at a time, outside the tuner lock.
@@ -1333,6 +1496,10 @@ def handler(tv):
                         file = stream["folder"] / match[2]
             if file:
                 try:
+                    if sys.platform == "linux" and stream and file.suffix in {".mp4", ".m4s"}:
+                        with file.open("rb") as handle:
+                            self.send_video_file(handle, os.fstat(handle.fileno()).st_size)
+                        return
                     body = file.read_bytes()
                 except FileNotFoundError:
                     pass
@@ -1412,20 +1579,33 @@ def handler(tv):
                     if address is not None and not isinstance(address, str):
                         raise ValueError
                     try:
-                        self.send_json(tv.mobile.start(address, "en" if data.get("language") == "en" else "es"))
+                        self.send_json(tv.start_mobile(address, "en" if data.get("language") == "en" else "es"))
                     except (ValueError, OSError, subprocess.SubprocessError):
                         self.send_json({"error": "No se pudo abrir la conexión local. Comprueba la red del ordenador."},
                                        HTTPStatus.CONFLICT)
                     return
                 elif path == "/api/mobile-stop":
-                    tv.mobile.stop()
+                    tv.stop_mobile()
+                elif path == "/api/playback-fallback" and platform.system() == "Linux":
+                    identifier = data.get("id")
+                    if not isinstance(identifier, str):
+                        raise ValueError
+                    self.send_json({"replaced": tv.playback_fallback(identifier)})
+                    return
                 elif path == "/api/scan":
                     first, last = data.get("first"), data.get("last")
                     fresh = data.get("fresh", False)
                     if (type(fresh) is not bool or type(first) is not int or type(last) is not int
                             or not MIN_CHANNEL <= first <= last <= MAX_CHANNEL):
                         raise ValueError
-                    tv.start_scan(first, last, fresh=fresh)
+                    cable = None
+                    if data.get("system") == "DVB-C":
+                        hz, rate = data.get("frequency"), data.get("symbolRate")
+                        if type(hz) is not int or type(rate) is not int:
+                            raise ValueError
+                        solohd.parse_mux(f"0:{hz}:DVB-C:{rate}")
+                        cable = {"uhf": 0, "frequency": hz, "system": "DVB-C", "symbolRate": rate}
+                    tv.start_scan(first, last, fresh=fresh, cable=cable)
                 elif path == "/api/tuning-save":
                     name = data.get("name")
                     if not isinstance(name, str):
@@ -1454,7 +1634,8 @@ def handler(tv):
                     pid, quality = data.get("audioPid"), data.get("quality", 1080)
                     if not isinstance(identifier, str) or (path.endswith("-schedule") and type(start) is not int):
                         raise RecordingError("Selecciona un canal o un programa de la guía.")
-                    if type(quality) is not int or quality not in RECORDING_QUALITIES:
+                    automatic = sys.platform == "linux" and quality == AUTO_QUALITY
+                    if type(quality) is not int or not (automatic or quality in RECORDING_QUALITIES):
                         raise RecordingError("Elige una calidad de grabación válida.")
                     if pid is not None and (type(pid) is not int or not 1 <= pid < 8191):
                         raise RecordingError("Esa pista de audio ya no está disponible.")

@@ -1,0 +1,24 @@
+{
+  "version": "1.12.14",
+  "title": "Menor consumo al ver y grabar televisión en Linux",
+  "changes": [
+    [
+      "reproduccion",
+      "Corregida la sincronización del sonido en directo al sintonizar entre fotogramas clave, también al compartir la emisión en el móvil."
+    ],
+    [
+      "reproduccion",
+      "FFmpeg y x264 aprovechan las instrucciones multimedia del procesador en Intel y AMD. El reproductor en Linux recibe los segmentos de vídeo directamente desde el archivo."
+    ],
+    [
+      "reproduccion",
+      "La calidad Automática guarda el vídeo H.264 compatible tal como se recibe. Las resoluciones fijas y las grabaciones programadas conservan su configuración."
+    ]
+  ],
+  "english": [
+    "Lower CPU usage for live TV and recording on Linux",
+    "Live audio stays in sync when tuning between keyframes, including during mobile sharing.",
+    "FFmpeg and x264 use CPU multimedia instructions on Intel and AMD. On Linux, the player receives video segments directly from the file.",
+    "Automatic quality saves compatible H.264 video as received. Fixed resolutions and existing scheduled recordings keep their settings."
+  ]
+}

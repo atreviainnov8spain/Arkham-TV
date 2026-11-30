@@ -52,6 +52,6 @@ if [ "$(systemd-detect-virt --vm 2>/dev/null || true)" = parallels ]; then
 fi
 if [ "${1:-}" = --diagnostico ]; then
   cd "$SNAP/app"
-  exec /usr/bin/python3 -B -c 'from app import probe; import json; print(json.dumps(probe(), ensure_ascii=False))'
+  exec /usr/bin/python3 -B -c 'from app import probe, ROOT; from native.diagnostics import report; from pathlib import Path; import json, os; print(json.dumps(report(ROOT, Path(os.environ["SNAP_USER_COMMON"]), probe()), ensure_ascii=False, indent=2))'
 fi
 exec /usr/bin/python3 -B "$SNAP/app/desktop.py" "$SNAP_USER_COMMON"

@@ -1,0 +1,39 @@
+{
+  "version": "1.12.13",
+  "title": "Reproducción eficiente y transcripciones en Linux",
+  "changes": [
+    [
+      "reproduccion",
+      "El directo H.264 compatible conserva el vídeo original sin recodificarlo. Mantiene audio, ecualizador, medidores, grabaciones e IA, con conversión de compatibilidad cuando es necesaria."
+    ],
+    [
+      "reproduccion",
+      "Compartir en el móvil prepara una salida compatible solo mientras está activado, sin reiniciar la emisión ni su transcripción."
+    ],
+    [
+      "compatibilidad",
+      "En Linux, la carpeta de grabación por defecto sigue la carpeta de vídeos configurada por el sistema, también con nombres localizados. Las grabaciones anteriores y las rutas elegidas manualmente se conservan."
+    ],
+    [
+      "reproduccion",
+      "La grabación usa prioridad menor que la emisión y límites de hilos de codificación; la cola del reproductor absorbe mejor los picos de carga."
+    ],
+    [
+      "compatibilidad",
+      "La IA de Linux se suspende y reanuda al proteger la reproducción, conservando el proceso en curso en lugar de reiniciar el bloque."
+    ],
+    [
+      "compatibilidad",
+      "El diagnóstico de Linux incluye modelos activos, disponibilidad de motores y códigos de error, sin incluir contenido de grabaciones o transcripciones."
+    ]
+  ],
+  "english": [
+    "Efficient playback and transcriptions on Linux",
+    "Compatible H.264 broadcasts preserve the original video without re-encoding. Audio, equalizer, meters, recordings and AI remain available, with compatibility encoding when required.",
+    "Mobile sharing prepares a compatible output only while enabled, without restarting desktop playback or its transcription.",
+    "Linux default recording location follows the system video directory, including localised names. Existing recordings and manually selected locations are preserved.",
+    "Recording runs below playback priority with bounded encoding threads and a larger playback buffer for short load spikes.",
+    "Linux local inference suspends and resumes during playback protection, preserving progress instead of restarting the audio block.",
+    "Linux diagnostics report active models, engine availability and error codes without recording or transcript content."
+  ]
+}

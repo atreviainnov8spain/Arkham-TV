@@ -6,9 +6,13 @@ Arkham TV permite **ver y grabar la TDT en abierto** en macOS y Linux. Puedes co
 
 El proyecto empezó para recuperar el uso de los sintonizadores **AVerMedia A835 y A835B**. En Linux también funciona con otros sintonizadores DVB-T o DVB-T2 que el sistema reconozca como dispositivos DVB. Los perfiles guardan la lista de canales de cada lugar.
 
-[Arkham TV en Snap Store](https://snapcraft.io/arkham-tv) · [Descargar Arkham TV 1.12.1](https://github.com/atreviainnov8spain/Arkham-TV/releases/tag/v1.12.1-r2) · [Historial de cambios](docs/CHANGELOG.md) · [Licencia](LICENSE.md)
+[Arkham TV en Snap Store](https://snapcraft.io/arkham-tv) · [Descargar Arkham TV para macOS y Linux](https://github.com/atreviainnov8spain/Arkham-TV/releases/tag/v1.12.16) · [Historial de cambios](docs/CHANGELOG.md) · [Licencia](LICENSE.md)
 
-## Novedades de la 1.12.1
+## Novedades de macOS 1.12.3 y Linux 1.12.16
+
+El Hauppauge WinTV-soloHD USB (`2040:8268`) se utiliza como sintonizador de antena DVB-T/T2 o cable DVB-C. El canal se elige desde la aplicación. En Ubuntu la aplicación usa el controlador DVB y el firmware Si2168 del sistema.
+
+### Adornos de temporada
 
 **Solsticio en Arkham · revisión 2:** adornos ilustrados de Cthulhu con pino, luces cálidas y tentáculos con volumen, visibles cada año del **20 de noviembre al 8 de enero**, ambos incluidos. Son elementos estáticos del marco y del menú; se ocultan si falta espacio y en la vista del reproductor a pantalla completa.
 
@@ -23,7 +27,7 @@ El proyecto empezó para recuperar el uso de los sintonizadores **AVerMedia A835
 - **Biblioteca más clara:** distintivos **DIRECTO** y **GRABACIÓN**, título, fecha y modelo utilizado. Puedes limpiar el panel tras finalizar conservando la sesión y el audio pendiente.
 - **Reproducción prioritaria:** cola local de audio pendiente, mejoras de protección en Linux y motores AVX2 para procesadores Intel/AMD compatibles. macOS conserva Whisper con Metal.
 
-Las descargas incluyen **macOS Universal**, **Ubuntu ARM64** y **Ubuntu Intel/AMD**, además de los Snaps y ejecutables portátiles de Linux. [Ejecutables y comprobaciones SHA-256](https://github.com/atreviainnov8spain/Arkham-TV/releases/tag/v1.12.1-r2)
+Las descargas incluyen **macOS Universal**, **Ubuntu ARM64** y **Ubuntu Intel/AMD**, además de los Snaps y ejecutables portátiles de Linux. [Ejecutables y comprobaciones SHA-256](https://github.com/atreviainnov8spain/Arkham-TV/releases/tag/v1.12.16)
 
 ## Novedades de la 1.10
 
@@ -51,13 +55,13 @@ Las versiones anteriores incorporaron **Análisis de señal**, **Teletexto** y *
 
 ### Linux con Snap
 
-Instala **Arkham TV** desde Snap Store o ejecuta `sudo snap install arkham-tv`. El canal estable distribuye la **1.12.1** para **ARM64** y **AMD64** (Intel y AMD de 64 bits). Si ya la tienes instalada, puedes buscar la actualización con `sudo snap refresh arkham-tv`. [Snap Store](https://snapcraft.io/arkham-tv)
+La versión **1.12.16** está disponible para ARM64 e Intel/AMD. Puedes instalarla y actualizarla desde el Centro de aplicaciones de Ubuntu. [Snap Store](https://snapcraft.io/arkham-tv)
 
-Para usar un sintonizador de antena directa en una instalación nueva, habilita su acceso con `sudo snap connect arkham-tv:dvb`. [Permisos y compilación del Snap](snap/README.md)
+Snap Store conecta automáticamente el permiso DVB. [Permisos y compilación del Snap](snap/README.md)
 
 ### Ubuntu Desktop con paquete .deb
 
-Descarga el paquete **1.12.1** de tu arquitectura. [Ubuntu AMD64 (Intel y AMD de 64 bits)](https://github.com/atreviainnov8spain/Arkham-TV/releases/download/v1.12.1-r2/Arkham-TV-1.12.1-Ubuntu-Intel-x86_64.deb) · [Ubuntu ARM64](https://github.com/atreviainnov8spain/Arkham-TV/releases/download/v1.12.1-r2/Arkham-TV-1.12.1-Ubuntu-ARM64.deb)
+Descarga el paquete **1.12.16** de tu arquitectura. [Ubuntu AMD64 (Intel y AMD de 64 bits)](https://github.com/atreviainnov8spain/Arkham-TV/releases/download/v1.12.16/Arkham-TV-1.12.16-Ubuntu-Intel-x86_64.deb) · [Ubuntu ARM64](https://github.com/atreviainnov8spain/Arkham-TV/releases/download/v1.12.16/Arkham-TV-1.12.16-Ubuntu-ARM64.deb)
 
 Abre el paquete de tu arquitectura en el **Centro de aplicaciones** de Ubuntu. También puedes instalar el archivo con `sudo apt install ./nombre-del-paquete.deb` desde la carpeta de descargas. A continuación, abre **Arkham TV** desde el menú de aplicaciones. El paquete incluye el lector DVB, FFmpeg y FFprobe. Ubuntu instala las dependencias del escritorio.
 
@@ -76,7 +80,7 @@ El paquete de prueba incluye acceso a dispositivos para que Arkham TV use `/dev/
 
 ### macOS
 
-Descarga el ZIP universal de **Arkham TV 1.12.1**, descomprímelo y abre **Arkham TV.app**. Requiere macOS 12.3 o posterior y funciona en Intel y Apple Silicon. La app incluye Python, los códecs y el lector USB. [macOS Universal](https://github.com/atreviainnov8spain/Arkham-TV/releases/download/v1.12.1-r2/Arkham-TV-1.12.1-macOS-Universal.zip)
+Descarga el ZIP universal de **Arkham TV 1.12.3**, descomprímelo y abre **Arkham TV.app**. Requiere macOS 12.3 o posterior y funciona en Intel y Apple Silicon. La app incluye Python, los códecs y el lector USB. [macOS Universal](https://github.com/atreviainnov8spain/Arkham-TV/releases/download/v1.12.16/Arkham-TV-1.12.3-macOS-Universal.zip)
 
 ## Transcripción e IA local
 
@@ -104,8 +108,12 @@ Si usas Parallels, asigna la capturadora a Ubuntu en **Dispositivos → USB**. E
 
 | Plataforma | Compatibilidad de sintonizadores | Controlador |
 | --- | --- | --- |
-| Linux | Sintonizadores DVB-T o DVB-T2 que el sistema exponga en `/dev/dvb`. Entre ellos están los AVerMedia A835 (`07ca:a835`, `07ca:b835`) y A835B (`07ca:1835`, `07ca:2835`, `07ca:3835`, `07ca:4835`). | Controlador DVB del kernel correspondiente a cada modelo. Los A835 y A835B usan `dvb_usb_af9035`. |
-| macOS | A835 (`07ca:a835`) | Controlador USB del proyecto sobre IOKit |
+| Linux | Sintonizadores DVB-T o DVB-T2 que el sistema exponga en `/dev/dvb`. La versión 1.12.15 añade el **Hauppauge WinTV-soloHD** (`2040:8268`) con DVB-T, DVB-T2 y DVB-C. También admite los AVerMedia A835 (`07ca:a835`, `07ca:b835`) y A835B (`07ca:1835`, `07ca:2835`, `07ca:3835`, `07ca:4835`). | Controlador DVB del kernel correspondiente a cada modelo. Los A835 y A835B usan `dvb_usb_af9035`. |
+| macOS | AVerMedia A835 (`07ca:a835`) y Hauppauge WinTV-soloHD bulk (`2040:8268`) | Controlador USB del proyecto sobre IOKit |
+
+En Linux, usa **Sintonizador → Buscar canales** con la antena o **Cable (DVB-C)** para introducir la frecuencia y la tasa de símbolos del operador. El soloHD utiliza los controladores del kernel `em28xx_dvb`, `si2168` y `si2157`.
+
+En macOS, Arkham TV 1.12.3 reconoce el **Hauppauge WinTV-soloHD USB 2040:8268**. En **Sintonizador**, busca por antena para explorar DVB-T y DVB-T2. Para cable digital en abierto, despliega **Cable (DVB-C)**, activa la búsqueda por cable e introduce la frecuencia y la tasa de símbolos del operador. La primera sintonización descarga el firmware correspondiente a la revisión del demodulador y verifica su SHA-256 antes de usarlo. Si conectas a la vez el soloHD y el A835 al Mac, la aplicación da prioridad al soloHD.
 
 Conecta la antena al sintonizador. En el primer arranque, Arkham TV busca servicios DVB-T entre los canales UHF 21 y 48. En **Sintonizador** puedes ajustar el rango y guardar listas para distintas ubicaciones. La guía usa los horarios y las sinopsis que envía cada emisora. En Ubuntu, la recepción de DVB-T2 está disponible con un sintonizador y un controlador compatibles. Los A835 y A835B aquí descritos reciben DVB-T.
 
@@ -136,7 +144,7 @@ La edición nativa de Ubuntu guarda sus ajustes en `${XDG_DATA_HOME:-~/.local/sh
 
 ## Compilar la edición de Ubuntu
 
-Los scripts de [linux/](linux) construyen FFmpeg y FFprobe estáticos con Zig, FFmpeg 8.1.2 y x264. Instala también `make`, `pkg-config` y CMake. Para compilar en x86-64 con ensamblador optimizado, instala `nasm`. El empaquetador usa Python 3 y produce el ejecutable portátil y su `.deb`. Los motores de IA se construyen con whisper.cpp v1.8.3 y llama.cpp b11556.
+Los scripts de [linux/](linux) construyen FFmpeg y FFprobe estáticos con Zig, FFmpeg 8.1.2 y x264. Instala también `make`, `pkg-config` y CMake. La compilación para Intel/AMD requiere `nasm` para incluir las rutinas optimizadas de FFmpeg y x264. El empaquetador usa Python 3 y produce el ejecutable portátil y su `.deb`. Los motores de IA se construyen con whisper.cpp v1.8.3 y llama.cpp b11556.
 
 En **Configuración → Modelos de IA local** puedes elegir el tamaño de Whisper para transcribir y usar Qwen3 o Bonsai 2 para conversar con la transcripción. La aplicación descarga los modelos que elijas y conserva los que ya tengas instalados. Los modelos se ejecutan en el equipo.
 

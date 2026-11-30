@@ -1,5 +1,36 @@
 # Historial de Arkham TV
 
+## macOS 1.12.3 y Linux 1.12.16
+
+- El Hauppauge WinTV-soloHD mantiene la sintonización DVB-T, DVB-T2 y DVB-C. Los canales se eligen desde la aplicación. Se retiran el control por mando Hauppauge y su mapa de teclas. El soloHD utiliza el firmware del sistema en Linux.
+
+## 1.12.15 · Linux ARM64 / Intel-AMD
+
+- Compatibilidad con el Hauppauge WinTV-soloHD USB 2040:8268 mediante Linux DVB. Permite buscar TDT/T2 y sintonizar DVB-C en abierto indicando frecuencia y tasa de símbolos.
+- Preparación de firmware y asignación de los botones CH+ y CH− del mando en Ubuntu, con soporte en el reproductor de escritorio y en Snap.
+
+## 1.12.14 · Linux ARM64 / Intel-AMD
+
+**Revisión 2.** El directo mantiene la sincronía de audio y vídeo al sintonizar entre fotogramas clave. Las marcas de tiempo se guardan sobre un reloj común en los fragmentos, también en la salida móvil.
+
+- **Calidad de grabación Automática.** Conserva el vídeo H.264 compatible de la emisión en el MP4 con la pista de audio elegida. Para otros formatos usa el perfil de compatibilidad de 1080p. Las preferencias de resolución y las grabaciones ya programadas conservan su configuración.
+- **Intel y AMD.** FFmpeg y x264 vuelven a seleccionar en ejecución las rutinas multimedia optimizadas que admite cada CPU. La compilación de distribución requiere NASM.
+- **Reproductor Linux.** Los segmentos de vídeo y las partes solicitadas al buscar en una grabación se sirven desde el archivo. En pantalla completa y cuando los medidores están fuera de vista, la interfaz suspende sus consultas de niveles.
+
+## 1.12.13 · Linux ARM64 / Intel-AMD
+
+Revisión 2:
+
+- El directo H.264 compatible usa el vídeo original sin decodificarlo y recodificarlo en FFmpeg. Se mantienen el procesamiento de audio y los medidores.
+- Conversión de compatibilidad automática para formatos no admitidos, errores del reproductor o retardo de audio negativo.
+- Compartir en el móvil crea una salida compatible independiente solo mientras está activo, conservando el directo y la transcripción.
+- El diagnóstico identifica la ruta de vídeo activa y la causa de una conversión de compatibilidad.
+
+- Carpeta de grabación por defecto según XDG y migración de destinos antiguos sin mover archivos existentes.
+- La protección de reproducción suspende y reanuda la inferencia sin descartar su progreso.
+- Hilos de codificación acotados, menor prioridad de grabación y buffer del directo ampliado para picos de carga.
+- Diagnóstico de modelos y motores sin incluir contenido de grabaciones o transcripciones.
+
 ## 1.12.1 · Solsticio en Arkham
 
 Revisión 2: recursos ilustrados fieles a la propuesta aprobada, con transparencias, volumen, pino y luces cálidas.

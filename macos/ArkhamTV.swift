@@ -293,8 +293,8 @@ final class ArkhamTV: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavig
 
     @objc private func showAbout() {
         let author = tr("Desarrollada por Óscar Peña de San Antonio, 2026.", "Developed by Óscar Peña de San Antonio, 2026.")
-        let description = tr("Aplicación de sintonización, reproducción y grabación de canales para AverTV Volar A835. El modelo A835B es compatible con la edición para Ubuntu.",
-                             "Tune, watch and record channels with an AVerTV Volar A835. The Ubuntu edition also supports the A835B.")
+        let description = tr("Televisión en directo y grabaciones con AVerMedia A835, Hauppauge WinTV-soloHD o una capturadora HDMI.",
+                             "Watch and record TV with an AVerMedia A835, Hauppauge WinTV-soloHD or an HDMI capture device.")
         let compatibility = tr("Para Mac con procesador Intel o Apple Silicon.", "For Intel and Apple Silicon Macs.")
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center

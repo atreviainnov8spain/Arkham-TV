@@ -6,10 +6,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { STREAM_SLOTS = 12, STREAM_FRAME = 87 * 188 };
+enum { STREAM_SLOTS = 12, STREAM_FRAME = 87 * 188, SOLO_FRAME = 256 * 188 };
 
 struct stream_slot {
-    uint8_t data[STREAM_FRAME];
+    uint8_t *data;
     UInt32 size;
     IOReturn status;
     Boolean done;
@@ -21,6 +21,8 @@ struct a835_usb {
     CFRunLoopSourceRef source;
     struct stream_slot slots[STREAM_SLOTS];
     unsigned int next_slot;
+    UInt32 frame_size;
+    uint8_t storage[];
 };
 
 static void stream_complete(void *refcon, IOReturn status, void *bytes) {
@@ -33,7 +35,7 @@ static void stream_complete(void *refcon, IOReturn status, void *bytes) {
 static IOReturn submit(struct a835_usb *usb, struct stream_slot *slot) {
     slot->done = false;
     IOReturn status = (*usb->interface)->ReadPipeAsyncTO(
-        usb->interface, usb->transport, slot->data, STREAM_FRAME,
+        usb->interface, usb->transport, slot->data, usb->frame_size,
         1000, 1000, stream_complete, slot);
     if (status != kIOReturnSuccess) stream_complete(slot, status, NULL);
     return status;
@@ -80,7 +82,7 @@ void a835_close(struct a835_usb *usb) {
     free(usb);
 }
 
-int32_t a835_open(struct a835_usb **result) {
+static int32_t open_interface(struct a835_usb **result, Boolean solo) {
     io_iterator_t iter;
     IOReturn error = IOServiceGetMatchingServices(kIOMainPortDefault,
         IOServiceMatching("IOUSBHostInterface"), &iter);
@@ -90,7 +92,7 @@ int32_t a835_open(struct a835_usb **result) {
     while ((service = IOIteratorNext(iter))) {
         int vendor = number(service, CFSTR("idVendor"));
         int product = number(service, CFSTR("idProduct"));
-        if (vendor != 0x07ca || product != 0xa835) {
+        if (vendor != (solo ? 0x2040 : 0x07ca) || product != (solo ? 0x8268 : 0xa835)) {
             IOObjectRelease(service);
             continue;
         }
@@ -115,7 +117,8 @@ int32_t a835_open(struct a835_usb **result) {
             (*interface)->Release(interface);
             continue;
         }
-        struct a835_usb *usb = calloc(1, sizeof(*usb));
+        UInt32 frame_size = solo ? SOLO_FRAME : STREAM_FRAME;
+        struct a835_usb *usb = calloc(1, sizeof(*usb) + STREAM_SLOTS * frame_size);
         if (!usb) {
             (*interface)->USBInterfaceClose(interface);
             (*interface)->Release(interface);
@@ -123,6 +126,9 @@ int32_t a835_open(struct a835_usb **result) {
             break;
         }
         usb->interface = interface;
+        usb->frame_size = frame_size;
+        for (unsigned i = 0; i < STREAM_SLOTS; ++i)
+            usb->slots[i].data = usb->storage + i * frame_size;
         UInt8 count;
         error = (*interface)->GetNumEndpoints(interface, &count);
         if (error == kIOReturnSuccess) {
@@ -136,7 +142,7 @@ int32_t a835_open(struct a835_usb **result) {
                 if (direction == kUSBIn && endpoint == 1) usb->command_in = pipe;
                 if (direction == kUSBIn && endpoint == 4) usb->transport = pipe;
             }
-            if (usb->command_out && usb->command_in && usb->transport) {
+            if (usb->transport && (solo || (usb->command_out && usb->command_in))) {
                 *result = usb;
                 break;
             }
@@ -146,6 +152,30 @@ int32_t a835_open(struct a835_usb **result) {
     }
     IOObjectRelease(iter);
     return error;
+}
+
+int32_t a835_open(struct a835_usb **result) { return open_interface(result, false); }
+int32_t solohd_open(struct a835_usb **result) { return open_interface(result, true); }
+
+int32_t solohd_prepare_pipe(struct a835_usb *usb) {
+    stop_stream(usb);
+    IOReturn rc = (*usb->interface)->SetAlternateInterface(usb->interface, 0);
+    if (rc != kIOReturnSuccess) return rc;
+    return (*usb->interface)->ClearPipeStallBothEnds(usb->interface, usb->transport);
+}
+
+int32_t solohd_control(struct a835_usb *usb, UInt8 type, UInt8 request, UInt16 index,
+                       void *data, UInt16 length) {
+    IOUSBDevRequestTO req = {0};
+    req.bmRequestType = type;
+    req.bRequest = request;
+    req.wIndex = index;
+    req.wLength = length;
+    req.pData = data;
+    req.noDataTimeout = req.completionTimeout = 1000;
+    IOReturn rc = (*usb->interface)->ControlRequestTO(usb->interface, 0, &req);
+    if (rc == kIOReturnSuccess && req.wLenDone != length) return kIOReturnUnderrun;
+    return rc;
 }
 
 int32_t a835_write(struct a835_usb *usb, void *bytes, uint32_t size) {

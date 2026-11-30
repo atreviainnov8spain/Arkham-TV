@@ -7,6 +7,7 @@ import math
 import os
 import re
 import secrets
+import signal
 import shutil
 import stat
 import subprocess
@@ -513,7 +514,8 @@ class LocalAI:
                 return {"id": self.session["id"]}
             model = self.active_models["speech"]
             if not self._installed(model):
-                raise AIError("Descarga un modelo de voz en Configuración.")
+                raise AIError("En Configuración, pulsa Usar modelo en uno de voz instalado o descarga el seleccionado." if self.linux
+                              else "Descarga un modelo de voz en Configuración.")
             ident = secrets.token_hex(8)
             job = {"id": ident, "title": source[3], "channel": source[2],
                    "created": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -601,7 +603,8 @@ class LocalAI:
             if self.recording_task:
                 raise AIError("Ya hay una grabación en transcripción. Puedes verla en Transcripciones IA.")
             if not self._installed(model):
-                raise AIError("Descarga un modelo de voz en Configuración.")
+                raise AIError("En Configuración, pulsa Usar modelo en uno de voz instalado o descarga el seleccionado." if self.linux
+                              else "Descarga un modelo de voz en Configuración.")
             ident = secrets.token_hex(8)
             job = {"id": ident, "title": origin["title"], "channel": channel,
                    "created": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -882,26 +885,63 @@ class LocalAI:
             raise Yielded
         env = {**os.environ, "VECLIB_MAXIMUM_THREADS": "1", "OMP_NUM_THREADS": "1", "LC_ALL": "C"}
         argv = ["/usr/bin/nice", "-n", "15", str(self._helper(executable)), *map(str, args)]
-        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, env=env, pass_fds=pass_fds)
+        try:
+            process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, env=env, pass_fds=pass_fds)
+        except OSError as error:
+            self._engine_diagnostic(executable, "launch", errno=error.errno)
+            raise
         deadline = time.monotonic() + timeout
+        suspended_at = None
         try:
             while True:
-                if cancelled() or (protect and self._priority()):
+                if cancelled() or self.stop.is_set():
+                    raise Yielded
+                if self.linux and protect:
+                    reason = self._linux_priority_reason()
+                    # CPU pressure may include this inference itself. Its nice
+                    # priority yields CPU without restarting the whole model.
+                    protected = reason in {"recording", "tuning", "playback"}
+                    if protected and process.poll() is None:
+                        if suspended_at is None:
+                            process.send_signal(signal.SIGSTOP)
+                            suspended_at = time.monotonic()
+                        self.stop.wait(.10)
+                        continue
+                    if suspended_at is not None:
+                        deadline += time.monotonic() - suspended_at
+                        if process.poll() is None:
+                            process.send_signal(signal.SIGCONT)
+                        suspended_at = None
+                elif protect and self._priority():
                     raise Yielded
                 if time.monotonic() > deadline:
+                    self._engine_diagnostic(executable, "timeout", timeout=timeout)
                     raise TimeoutError
                 try:
                     result, _ = process.communicate(timeout=.25)
                 except subprocess.TimeoutExpired:
                     continue
                 if process.returncode:
+                    self._engine_diagnostic(executable, "exit", returncode=process.returncode)
                     raise AIError("El modelo local no pudo completar la tarea.")
                 return result.decode("utf-8", errors="replace")
         finally:
             if process.poll() is None:
                 process.kill()
                 process.communicate()
+
+    def _engine_diagnostic(self, executable, stage, **values):
+        if not self.linux:
+            return
+        # Technical metadata only: never store audio, recognised text or prompts.
+        try:
+            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            atomic_json(self.root / "diagnostico.json", {
+                "date": datetime.now().astimezone().isoformat(timespec="seconds"),
+                "engine": self._helper(executable).name, "stage": stage, **values})
+        except OSError:
+            pass
 
     def _transcribe(self, source, rows, attempt, lang):
         def cancelled():

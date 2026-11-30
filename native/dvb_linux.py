@@ -13,6 +13,7 @@ import sys
 
 from .af9035 import FIRMWARE_SHA256, frequency_for, programs_from_transport
 from .devices import USB_MODELS
+from . import solohd
 from .audio_tracks import multiplex_metadata
 
 FIRMWARE_BY_MODEL = {
@@ -62,11 +63,17 @@ def frontends():
             yield identifier, paths
 
 
-def avermedia_usb():
+def known_usb():
     if os.environ.get("SNAP"):
         return None
-    return next((identifier for device in Path("/sys/bus/usb/devices").glob("*")
-                 if (identifier := usb_id(device)) in USB_MODELS), None)
+    seen = None
+    for device in Path("/sys/bus/usb/devices").glob("*"):
+        identifier = usb_id(device)
+        if identifier == solohd.DEVICE:
+            return identifier
+        if seen is None and identifier in USB_MODELS:
+            seen = identifier
+    return seen
 
 
 @lru_cache(maxsize=32)
@@ -78,13 +85,14 @@ def frontend_info(path, inode, changed_at):
         return [], ""
     result.check_returncode()
     systems, _, name = result.stdout.partition("\n")
-    return [system for system in systems.split() if system in {"DVB-T", "DVB-T2"}], " ".join(name.split())
+    return [system for system in systems.split() if system in {"DVB-T", "DVB-T2", "DVB-C"}], " ".join(name.split())
 
 
 def select_tuner():
     fallback = None
     selected = None
-    for identifier, paths in sorted(frontends(), key=lambda item: item[0] not in USB_MODELS):
+    for identifier, paths in sorted(frontends(), key=lambda item: (item[0] != solohd.DEVICE, item[0] not in USB_MODELS)):
+        solo = identifier == solohd.DEVICE
         model = USB_MODELS.get(identifier)
         if not all(os.access(path, mode) for path, mode in zip(paths, (os.R_OK | os.W_OK, os.R_OK | os.W_OK, os.R_OK))):
             fallback = fallback or ({"usb": identifier, "model": model, "connected": True, "ready": False,
@@ -97,11 +105,16 @@ def select_tuner():
             fallback = fallback or ({"usb": identifier, "model": model, "connected": True, "ready": False,
                                      "message": "No se pudo consultar el sintonizador DVB. Comprueba el controlador de Ubuntu."}, ())
             continue
+        if not solo:
+            systems = [system for system in systems if system != "DVB-C"]
         if systems:
             message = (f"{model} conectado al controlador DVB de Ubuntu" if model else
                        "Sintonizador conectado al controlador DVB de Ubuntu.")
             candidate = {"usb": identifier, "model": model, "name": name, "systems": systems,
                          "connected": True, "ready": True, "message": message}, paths
+            if solo:
+                candidate[0].update(name=solohd.MODEL, soloHD=True)
+                return candidate
             if len(systems) == 2:
                 return candidate
             selected = selected or candidate
@@ -113,7 +126,10 @@ def select_tuner():
     if fallback:
         return fallback
 
-    identifier = avermedia_usb()
+    identifier = known_usb()
+    if identifier == solohd.DEVICE:
+        return {"usb": identifier, "name": solohd.MODEL, "connected": True, "ready": False,
+                "message": "Ubuntu detecta el soloHD pero aún no ha creado su dispositivo DVB. Comprueba em28xx_dvb y el firmware Si2168."}, ()
     model = USB_MODELS.get(identifier)
     if not model:
         message = "Conecta un sintonizador DVB-T o DVB-T2. Si ya está conectado, comprueba que Ubuntu lo reconozca como dispositivo DVB."
@@ -145,24 +161,50 @@ def probe():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Sintonizador DVB-T y DVB-T2 de Arkham TV para Linux")
-    parser.add_argument("action", choices=("scan", "stream", "guide"))
-    parser.add_argument("channels", type=int, choices=range(21, 49), nargs="+")
+    parser = argparse.ArgumentParser(description="Sintonizador DVB de Arkham TV para Linux")
+    parser.add_argument("action", choices=("scan", "stream", "guide", "cable"))
+    parser.add_argument("channels", nargs="+")
     args = parser.parse_args()
-    channels = args.channels
-    if args.action == "scan":
-        if len(channels) != 2 or channels[0] > channels[1]:
-            parser.error("Especifica el rango UHF en orden ascendente.")
-        channels = range(channels[0], channels[1] + 1)
     hardware, devices = select_tuner()
     if not devices:
         print(hardware["message"], file=sys.stderr)
         return 1
     command = [str(HELPER), *map(str, devices)]
+    try:
+        if args.action == "scan":
+            first, last = map(int, args.channels)
+            if not 21 <= first <= last <= 48:
+                raise ValueError("Rango UHF incorrecto.")
+            muxes = [(n, frequency_for(n), "auto", 0) for n in range(first, last + 1)]
+        else:
+            muxes = []
+            for value in args.channels:
+                if ":" in value:
+                    mux = solohd.parse_mux(value)
+                else:
+                    uhf = int(value)
+                    if not 21 <= uhf <= 48:
+                        raise ValueError("Canal UHF incorrecto.")
+                    mux = (uhf, frequency_for(uhf), "auto", 0)
+                if mux[2] == "DVB-C" and not (hardware.get("soloHD") and "DVB-C" in hardware["systems"]):
+                    raise ValueError("Conecta un soloHD con DVB-C para esta frecuencia.")
+                muxes.append(mux)
+            if args.action in ("cable", "stream") and len(muxes) != 1:
+                raise ValueError("Especifica una sola frecuencia.")
+            if args.action == "cable" and muxes[0][2] != "DVB-C":
+                raise ValueError("Especifica una frecuencia de cable.")
+    except ValueError as error:
+        parser.error(str(error))
+
+    def arguments(mux, seconds, system):
+        uhf, frequency, _, rate = mux
+        if hardware.get("soloHD"):
+            return [*command, str(frequency), str(seconds), system, str(rate)]
+        return [*command, str(uhf), str(seconds)]
+
     if args.action == "stream":
-        if len(channels) != 1:
-            parser.error("Especifica un único UHF.")
-        os.execv(HELPER, [*command, str(channels[0]), "0"])
+        mux = muxes[0]
+        os.execv(HELPER, arguments(mux, 0, mux[2]))
 
     def stop(*_):
         raise KeyboardInterrupt
@@ -171,21 +213,39 @@ def main():
     services, programs, audio = {}, {}, {}
     guide = args.action == "guide"
     try:
-        for channel in channels:
-            print(f"UHF {channel}", file=sys.stderr, flush=True)
-            capture = subprocess.run([*command, str(channel), "8" if guide else "3"], stdout=subprocess.PIPE, timeout=18)
-            if capture.returncode == 2:
-                continue
-            if capture.returncode:
-                return 1
-            if guide:
-                events, tracks = multiplex_metadata(capture.stdout, frequency_for(channel))
-                programs.update(events)
-                audio.update(tracks)
-            elif capture.stdout:
-                for service in programs_from_transport(capture.stdout, channel):
-                    services[service["id"]] = service
-                print(f"CHANNELS_FOUND {len(services)}", file=sys.stderr, flush=True)
+        for mux in muxes:
+            uhf, frequency, system, rate = mux
+            print(f"UHF {uhf}", file=sys.stderr, flush=True)
+            # An initial RF lock can still yield no usable packets. Try T2
+            # after T if no TV services were recovered on the soloHD.
+            modes = ([m for m in hardware["systems"] if m in ("DVB-T", "DVB-T2")]
+                     if hardware.get("soloHD") and system == "auto" else [system])
+            for mode in modes:
+                sample_seconds = 8 if guide else 3
+                if not guide and hardware.get("soloHD"):
+                    sample_seconds = 10 if mode == "DVB-T2" else 5
+                capture = subprocess.run(arguments(mux, sample_seconds, mode), stdout=subprocess.PIPE, timeout=20)
+                if capture.returncode == 2 or (not capture.returncode and not capture.stdout):
+                    continue
+                if capture.returncode:
+                    return 1
+                if guide:
+                    events, tracks = multiplex_metadata(capture.stdout, frequency)
+                    programs.update(events)
+                    audio.update(tracks)
+                else:
+                    found = programs_from_transport(capture.stdout, uhf, frequency=frequency,
+                                                    include_video_format=bool(hardware.get("soloHD")))
+                    if not found:
+                        continue
+                    for service in found:
+                        if hardware.get("soloHD"):
+                            service["system"] = mode
+                            if mode == "DVB-C":
+                                service["symbolRate"] = rate
+                        services[service["id"]] = service
+                    print(f"CHANNELS_FOUND {len(services)}", file=sys.stderr, flush=True)
+                break
     except KeyboardInterrupt:
         return 130
     except (OSError, subprocess.SubprocessError) as error:

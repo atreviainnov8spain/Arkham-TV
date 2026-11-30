@@ -57,6 +57,7 @@ class TransportFeed:
 
 class Transport:
     def __init__(self, command, channel, guide, data, cwd, *, analysis=None, teletext=False):
+        self.cable = channel.get("system") == "DVB-C"
         self.analysis = analysis
         self.uhf = channel["uhf"]
         self.frequency = channel["frequency"]
@@ -70,6 +71,9 @@ class Transport:
         with self.log.open("wb") as log:
             self.process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=log)
         self.worker = threading.Thread(target=self.read, daemon=True)
+
+    def matches(self, channel):
+        return self.frequency == channel.get("frequency", 0) and self.cable == (channel.get("system") == "DVB-C")
 
     def on_table(self, section):
         if self.analysis:

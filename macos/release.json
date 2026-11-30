@@ -1,24 +1,14 @@
 {
-  "version": "1.12.1",
-  "title": "Solsticio en Arkham",
+  "version": "1.12.3",
+  "title": "Sintonización con el Hauppauge WinTV-soloHD",
   "changes": [
     [
-      "interfaz",
-      "Adornos ilustrados de Cthulhu fieles a la propuesta: guirnalda de pino con luces cálidas, emblema con gorro de terciopelo y árbol de tentáculos con volumen. Recursos transparentes estáticos, integrados en todas las paletas."
-    ],
-    [
-      "interfaz",
-      "Se activa automáticamente del 20 de noviembre al 8 de enero, ambos incluidos, según la fecha local. Desaparece el 9 de enero sin reiniciar la app."
-    ],
-    [
-      "interfaz",
-      "Decoración estática sin animaciones, fuera del vídeo y de los controles. Se adapta al menú plegado y a ventanas pequeñas; el árbol aparece solo cuando hay espacio libre."
+      "compatibilidad",
+      "Elige los canales desde Arkham TV con el soloHD USB 2040:8268. Búsqueda por antena DVB-T/T2 y por frecuencia y tasa de símbolos en cable DVB-C."
     ]
   ],
   "english": [
-    "Solstice in Arkham",
-    "Illustrated Cthulhu ornaments matching the approved design: pine garland with warm lights, velvet Santa hat emblem and a dimensional tentacle tree. Static transparent artwork works with every colour palette.",
-    "Automatically active from 20 November through 8 January, inclusive, using the local date. Removed on 9 January without restarting the app.",
-    "Static decoration outside video and controls. Adapts to collapsed navigation and small windows; the tree appears only when space is available."
+    "Tuning with the Hauppauge WinTV-soloHD",
+    "Select channels in Arkham TV with the 2040:8268 USB soloHD. Scan DVB-T/T2 with an aerial or tune DVB-C by frequency and symbol rate."
   ]
 }

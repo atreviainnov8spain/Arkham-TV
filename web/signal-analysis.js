@@ -130,7 +130,7 @@ function createSignalAnalysis({ api, tune }) {
     el("atlas-bands").replaceChildren();
     channelPicker.setGroups(groups);
     for (const group of groups) {
-      const label = "UHF " + group.uhf, mhz = format(group.frequency / 1e6, "MHz");
+      const label = (group.uhf ? "UHF " + group.uhf : "DVB-C"), mhz = format(group.frequency / 1e6, "MHz");
       const planet = node("button", undefined, "signal-planet");
       planet.append(node("strong", label), node("small", mhz));
       planet.style.setProperty("--planet-color", group.color);
@@ -204,7 +204,7 @@ function createSignalAnalysis({ api, tune }) {
       button.disabled = !ready();
       button.setAttribute("aria-pressed", String(button.dataset.channel === currentChannel()));
     }
-    setText("atlas-uhf", selected ? "UHF " + selected.uhf : "—");
+    setText("atlas-uhf", selected ? (selected.uhf ? "UHF " + selected.uhf : "DVB-C") : "—");
     setText("atlas-mhz", format(selected ? selected.frequency / 1e6 : null, "MHz"));
     const tuned = connected && selected && selected === activeGroup();
     const locked = tuned && reading.locked === true;
@@ -334,7 +334,7 @@ function createSignalAnalysis({ api, tune }) {
   function renderReception() {
     const group = connected ? activeGroup() : null;
     const selected = group?.channels.find(channel => channel.id === currentChannel());
-    const mux = group ? `UHF ${group.uhf}` : "—";
+    const mux = group ? (group.uhf ? `UHF ${group.uhf}` : "DVB-C") : "—";
     setText("frequency", format(group?.frequency / 1e6, "MHz"));
     setText("multiplex", group ? `${mux} · DVB-T` : mux);
     setText("service-count", format(group?.channels.length));
@@ -434,7 +434,7 @@ function createSignalAnalysis({ api, tune }) {
     const group = activeGroup();
     events.replaceChildren(...(reading.events || []).map(event => {
       const channel = group?.channels.find(item => item.sid === event.sid);
-      const title = channel?.name || (group ? `UHF ${group.uhf}` : "");
+      const title = channel?.name || (group ? (group.uhf ? `UHF ${group.uhf}` : "DVB-C") : "");
       const summaries = {
         selected: f("Canal seleccionado", "Channel selected"),
         tracks: f("Pistas detectadas ({count})", "Streams detected ({count})", event),

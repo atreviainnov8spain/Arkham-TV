@@ -35,6 +35,8 @@ for device in Path("/sys/class/drm").glob("renderD*/device"):
 
 # Keep the existing compatibility path in Parallels and on unidentified GPUs.
 # On Intel let WebKit use the native rendering path when available.
+if PARALLELS_GRAPHICS and os.environ.get("SNAP"):
+    os.environ["ARKHAM_SNAP_PARALLELS"] = "1"
 if PARALLELS_GRAPHICS or not INTEL_GRAPHICS:
     os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
 

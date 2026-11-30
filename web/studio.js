@@ -310,6 +310,7 @@ function createAudioStudio({ api, action, video, playingStream, playbackDate }) 
   }
 
   function updateMeters(now) {
+    timer = 0;
     const stream = playingStream();
     if (sampleStream !== stream) {
       sampleStream = stream;
@@ -337,6 +338,43 @@ function createAudioStudio({ api, action, video, playingStream, playbackDate }) 
     timer = requestAnimationFrame(updateMeters);
   }
 
+  // The Linux player can occupy the whole window while the studio remains mounted.
+  // Keep the incoming audio clock and the encoder independent of visible instruments.
+  const linuxMeters = Boolean(window.arkhamLinux);
+  const visibleMeters = new Set();
+  let observeMeters;
+  function syncMeterLoop() {
+    const expanded = document.fullscreenElement === video || document.fullscreenElement === el("screen") ||
+      document.body.classList.contains("monitor-expanded");
+    const visible = !observeMeters || visibleMeters.size > 0;
+    const run = active && (!linuxMeters || (visible && !expanded && !document.hidden && !video.paused));
+    if (run && !timer) {
+      nextSampleRequest = 0;
+      timer = requestAnimationFrame(updateMeters);
+    } else if (!run && timer) {
+      cancelAnimationFrame(timer);
+      timer = 0;
+      samples = [];
+      heldSample = null;
+      paintedLevels = null;
+      nextSampleRequest = 0;
+    }
+  }
+  if (linuxMeters) {
+    if (window.IntersectionObserver) {
+      observeMeters = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) visibleMeters.add(entry.target);
+          else visibleMeters.delete(entry.target);
+        }
+        syncMeterLoop();
+      });
+      for (const target of [meter, spectrumChart, miniSpectrum]) observeMeters.observe(target);
+    }
+    document.addEventListener("visibilitychange", syncMeterLoop);
+    document.addEventListener("fullscreenchange", syncMeterLoop);
+    new MutationObserver(syncMeterLoop).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  }
   for (const button of meterButtons) {
     button.addEventListener("click", () => {
       mode = button.dataset.meter;
@@ -352,6 +390,7 @@ function createAudioStudio({ api, action, video, playingStream, playbackDate }) 
         nextSampleRequest = 0;
       }
       if (active) paintCurrentSample();
+      if (linuxMeters) syncMeterLoop();
     });
   }
   buildMeter();
@@ -361,11 +400,7 @@ function createAudioStudio({ api, action, video, playingStream, playbackDate }) 
       const live = hash === "#directo";
       if (live === active) return;
       active = live;
-      cancelAnimationFrame(timer);
-      if (active) {
-        nextSampleRequest = 0;
-        timer = requestAnimationFrame(updateMeters);
-      }
+      syncMeterLoop();
     },
     render(state, pending) {
       ready = Array.isArray(state.equalizer) && !pending && state.scan.state !== "running";
